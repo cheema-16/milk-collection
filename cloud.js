@@ -1,6 +1,10 @@
 /* ---------- Cloud: Supabase login, sync and offline queue ---------- */
 const CLOUD = {
-    url: (() => { try { return localStorage.getItem('cheemaCloudUrl'); } catch (e) { return null; } })() || 'https://cheema-milk.ahmad-cheemy.workers.dev',
+    // Two routes to the same database. The app uses whichever one works on the current network
+    // (the Cloudflare route works on mobile data where supabase.co is blocked; the direct route is the backup).
+    urls: [(() => { try { return localStorage.getItem('cheemaCloudUrl'); } catch (e) { return null; } })() || 'https://cheema-milk.ahmad-cheemy.workers.dev', 'https://ayghheyorfnqmoqjigkk.supabase.co'],
+    i: 0,
+    get url() { return this.urls[this.i]; },
     key: 'sb_publishable_UsQDdstiRore0xAxFM37dg_1hdRYhjd',
     domain: 'cheema-milk.app'
 };
@@ -28,9 +32,17 @@ const persistDb = () => { try { localStorage.setItem(KEY, JSON.stringify(db)); }
 async function http(path, { method = 'GET', body, token, headers = {} } = {}) {
     const h = { apikey: CLOUD.key, 'Content-Type': 'application/json', ...headers };
     if (token) h.Authorization = 'Bearer ' + token;
-    let res;
-    try { res = await fetch(CLOUD.url + path, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body) }); }
-    catch (e) { return { network: true, ok: false, status: 0, error: 'No connection' }; }
+    let res = null;
+    for (let k = 0; k < CLOUD.urls.length && !res; k++) {
+        const idx = (CLOUD.i + k) % CLOUD.urls.length;
+        const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 12000);
+        try {
+            res = await fetch(CLOUD.urls[idx] + path, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body), signal: ctl.signal });
+            if (idx !== CLOUD.i) CLOUD.i = idx;          // remember the route that works
+        } catch (e) { res = null; }
+        finally { clearTimeout(tm); }
+    }
+    if (!res) return { network: true, ok: false, status: 0, error: 'No connection' };
     let data = null;
     const txt = await res.text();
     try { data = txt ? JSON.parse(txt) : null; } catch (e) { data = txt; }
@@ -600,7 +612,7 @@ function syncModal() {
     const s = cloud.status(), n = cloud.sync.outbox.length, last = cloud.sync.lastOk ? new Date(cloud.sync.lastOk).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'Never';
     openModal('🔄 Sync Status', `
         <div class="sync-box ${s.kind}"><b>${esc(s.text)}</b>
-            <p>Last fully synced: ${esc(last)}<br>Waiting to upload: ${n}<br>Logged in as: ${esc(cloud.username() || '—')}<br>App version: v8 (5 Dec)</p></div>
+            <p>Last fully synced: ${esc(last)}<br>Waiting to upload: ${n}<br>Logged in as: ${esc(cloud.username() || '—')}<br>Route: ${esc(CLOUD.url.replace('https://', ''))}<br>App version: v9 (5 Dec)</p></div>
         ${cloud.noDeliveries ? '<p class="note">Trips are not saved online yet: run 006_deliveries.sql in the Supabase SQL Editor.</p>' : ''}
         ${cloud.sync.failed.length ? `<div class="sync-fail"><b>Could not upload</b>${cloud.sync.failed.slice(0, 8).map(f => `<p>${esc(f.coll)}: ${esc(f.error)}</p>`).join('')}
             <button class="btn" onclick="cloud.retryFailed()">Retry</button></div>` : ''}

@@ -1,6 +1,6 @@
 /* ---------- Cloud: Supabase login, sync and offline queue ---------- */
 const CLOUD = {
-    url: (() => { try { return localStorage.getItem('cheemaCloudUrl'); } catch (e) { return null; } })() || 'https://ayghheyorfnqmoqjigkk.supabase.co',
+    url: (() => { try { return localStorage.getItem('cheemaCloudUrl'); } catch (e) { return null; } })() || 'https://cheema-milk.ahmad-cheemy.workers.dev',
     key: 'sb_publishable_UsQDdstiRore0xAxFM37dg_1hdRYhjd',
     domain: 'cheema-milk.app'
 };

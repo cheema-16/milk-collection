@@ -118,12 +118,12 @@ cloud.whoami = function (a) {
 };
 
 /* App-styled dialog (replaces the browser's plain alert/confirm/prompt boxes) */
-cloud.ask = function ({ title, text, ok = 'OK', cancel = 'Cancel', input = false }) {
+cloud.ask = function ({ title, text, ok = 'OK', cancel = 'Cancel', input = false, placeholder = 'Temporary password (6+ characters)', minLen = 6 }) {
     return new Promise(resolve => {
         const el = document.createElement('div');
         el.className = 'cd-wrap';
         el.innerHTML = `<div class="cd-box" role="dialog" aria-modal="true"><h3>${esc(title)}</h3><p>${esc(text).replace(/\n/g, '<br>')}</p>` +
-            (input ? '<input type="password" class="cd-input" placeholder="Temporary password (6+ characters)" autocomplete="new-password">' : '') +
+            (input ? `<input type="password" class="cd-input" placeholder="${esc(placeholder)}" autocomplete="new-password">` : '') +
             `<small class="cd-err"></small><div class="cd-btns"><button type="button" class="cd-cancel">${esc(cancel)}</button><button type="button" class="cd-ok">${esc(ok)}</button></div></div>`;
         document.body.appendChild(el);
         const inp = el.querySelector('.cd-input'), err = el.querySelector('.cd-err');
@@ -131,7 +131,7 @@ cloud.ask = function ({ title, text, ok = 'OK', cancel = 'Cancel', input = false
         el.querySelector('.cd-cancel').onclick = () => end(input ? null : false);
         el.querySelector('.cd-ok').onclick = () => {
             if (!input) return end(true);
-            if (inp.value.length < 6) { err.textContent = 'At least 6 characters'; return; }
+            if (inp.value.length < minLen) { err.textContent = minLen > 1 ? `At least ${minLen} characters` : 'Enter your password'; return; }
             end(inp.value);
         };
         (inp || el.querySelector('.cd-ok')).focus();
@@ -576,6 +576,13 @@ cloud.runMigrateEmps = async function () {
     } finally { cloud.migrating = false; }
 };
 
+/* ----- Check the logged-in user's password (used before dangerous actions) ----- */
+cloud.checkPassword = async function (pw) {
+    const chk = await http('/auth/v1/token?grant_type=password', { method: 'POST', body: { email: emailOf(cloud.username()), password: pw } });
+    if (chk.network) return { error: 'network' };
+    return chk.ok ? { ok: true } : { error: 'wrong' };
+};
+
 /* ----- Own password ----- */
 cloud.changePassword = async function (oldPw, newPw) {
     const chk = await http('/auth/v1/token?grant_type=password', { method: 'POST', body: { email: emailOf(cloud.username()), password: oldPw } });
@@ -612,7 +619,7 @@ function syncModal() {
     const s = cloud.status(), n = cloud.sync.outbox.length, last = cloud.sync.lastOk ? new Date(cloud.sync.lastOk).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'Never';
     openModal('🔄 Sync Status', `
         <div class="sync-box ${s.kind}"><b>${esc(s.text)}</b>
-            <p>Last fully synced: ${esc(last)}<br>Waiting to upload: ${n}<br>Logged in as: ${esc(cloud.username() || '—')}<br>Route: ${esc(CLOUD.url.replace('https://', ''))}<br>App version: v9 (5 Dec)</p></div>
+            <p>Last fully synced: ${esc(last)}<br>Waiting to upload: ${n}<br>Logged in as: ${esc(cloud.username() || '—')}<br>Route: ${esc(CLOUD.url.replace('https://', ''))}<br>App version: v10 (5 Dec)</p></div>
         ${cloud.noDeliveries ? '<p class="note">Trips are not saved online yet: run 006_deliveries.sql in the Supabase SQL Editor.</p>' : ''}
         ${cloud.sync.failed.length ? `<div class="sync-fail"><b>Could not upload</b>${cloud.sync.failed.slice(0, 8).map(f => `<p>${esc(f.coll)}: ${esc(f.error)}</p>`).join('')}
             <button class="btn" onclick="cloud.retryFailed()">Retry</button></div>` : ''}

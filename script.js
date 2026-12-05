@@ -627,10 +627,15 @@ function toggleDark() {
     db.dark = !db.dark; save(); applyDark();
     const b = $('#darkSwitch'); if (b) b.setAttribute('aria-checked', !!db.dark);
 }
-function clearAll() {
-    if (confirm('Delete all sellers, buyers and entries from this phone AND the online database? Login accounts are kept. This cannot be undone.')) {
-        db = { ...db, sellers: [], buyers: [], entries: [], rates: [], advances: [], settled: {} }; save(); render(); closeModal(); toast('All data deleted');;
-    }
+async function clearAll() {
+    const go = await cloud.ask({ title: 'Delete all data?', text: 'This deletes all sellers, buyers and entries from this phone AND the online database. Login accounts are kept. This cannot be undone.', ok: 'Continue', cancel: 'Cancel' });
+    if (!go) return;
+    const pw = await cloud.ask({ title: 'Confirm with your password', text: 'Enter your admin password to delete all data.', ok: 'Delete everything', cancel: 'Cancel', input: true, placeholder: 'Admin password', minLen: 1 });
+    if (!pw) return;
+    const r = await cloud.checkPassword(pw);
+    if (r.error === 'network') return toast('Internet is needed to confirm the password');
+    if (r.error) return toast('Wrong password. Nothing was deleted.');
+    db = { ...db, sellers: [], buyers: [], entries: [], rates: [], advances: [], settled: {}, deliveries: [] }; save(); render(); closeModal(); toast('All data deleted');
 }
 
 /* ---------- Add New Seller form ---------- */

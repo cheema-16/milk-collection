@@ -37,9 +37,10 @@
         <a href="#" data-action="sales">🚚 Total Sales</a>
         <a href="#" data-action="delivery">🚚 Deliveries (Trips)</a>
         <a href="#" data-action="manual">✍️ Manual Entry</a>
-        <a href="#" data-action="seller">👤 Seller</a>
-        <a href="#" data-action="buyer">🛒 Buyer</a>
+        <a href="#" data-action="seller">👤 Customer</a>
+        <a href="#" data-action="buyer">🛒 Seller</a>
         <a href="#" data-action="addEmployee">🧑‍💼 Employee</a>
+        <a href="#" data-action="empReport">📋 Employee Report</a>
         <a href="#" data-action="rates">📈 Rate Management</a>
         <a href="#" data-action="print">📄 PDF / Print</a>
         <a href="#" data-action="backup">💾 Backup</a>
@@ -104,7 +105,7 @@
                 <span>🚚</span>
                 <p>Milk Sold</p>
                 <h2 id="stSold">0 L</h2>
-                <small>Delivered to buyers</small>
+                <small>Delivered to sellers</small>
             </div>
 
             <div class="card adm-only" id="gainCard">
@@ -185,7 +186,7 @@
         <section class="sm-hero">
             <div>
                 <p>Milk Sale Entry</p>
-                <h3>Sell milk to a buyer</h3>
+                <h3>Sell milk to a seller</h3>
                 <small id="smStatus">🆕 New sale</small>
             </div>
             <div class="sm-hero-icon">🥛</div>
@@ -194,14 +195,14 @@
         <form id="sellForm" class="sm-card" novalidate>
 
             <div class="sm-field">
-                <label for="smBuyer">Buyer / Milk Quality</label>
+                <label for="smBuyer">Seller / Milk Quality</label>
                 <select id="smBuyer">
-                    <option value="">-- Select buyer --</option>
+                    <option value="">-- Select seller --</option>
                 </select>
                 <small class="sm-err" id="smErrBuyer"></small>
                 <small class="sm-hint" id="smNoBuyer" hidden>
-                    No buyers saved yet.
-                    <button type="button" class="sm-link" data-action="buyer">+ Add Buyer</button>
+                    No sellers saved yet.
+                    <button type="button" class="sm-link" data-action="buyer">+ Add Seller</button>
                 </small>
             </div>
 
@@ -300,7 +301,7 @@
 
             <div class="rm-tabs" role="tablist">
                 <button type="button" class="rm-tab on" id="rmTabSeller">👨‍🌾 Customers Rate</button>
-                <button type="button" class="rm-tab" id="rmTabBuyer">🛒 Buyers Rate</button>
+                <button type="button" class="rm-tab" id="rmTabBuyer">🛒 Sellers Rate</button>
             </div>
 
             <div class="sm-field">
@@ -349,7 +350,7 @@
                 <div class="rm-list" id="rmList"></div>
                 <small class="sm-hint" id="rmNoCust" hidden>
                     <span id="rmNoCustText">No customers saved yet.</span>
-                    <button type="button" class="sm-link" id="rmAddLink" data-action="seller">+ Add Seller</button>
+                    <button type="button" class="sm-link" id="rmAddLink" data-action="seller">+ Add Customer</button>
                 </small>
             </div>
             <small class="sm-err" id="rmErrCust"></small>

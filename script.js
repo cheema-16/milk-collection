@@ -214,22 +214,43 @@ function peopleModal(kind) {
     if (kind === 'seller') return sellerModal();
     const list = kind === 'seller' ? db.sellers : db.buyers;
     const isS = kind === 'seller';
-    openModal(isS ? '👤 Sellers (Farmers)' : '🛒 Buyers', `
+    openModal(isS ? '👤 Customers (Farmers)' : '🛒 Sellers', `
         <label>Name</label><input id="pName" placeholder="Name">
-        <label>Phone</label><input id="pPhone" type="tel" placeholder="03xx-xxxxxxx">
+        ${isS ? '' : '<label>Row No. <small>(optional, order in the Weekly Sheet)</small></label><input id="pRow" type="number" inputmode="numeric" min="1" max="1000" placeholder="e.g. 1">'}
         ${isS ? `<div class="row2"><div><label>Advance (Rs)</label><input id="pAdv" type="number" value="0"></div>
         <div><label>Weekly Deduction (Rs)</label><input id="pWeek" type="number" value="0"></div></div>` : ''}
         <button class="btn" onclick="addPerson('${kind}')">➕ Save</button>
         <div class="table-wrap" style="margin-top:16px"><table>
-        <tr><th>Name</th><th>Phone</th>${isS ? '<th>Advance</th>' : ''}<th></th></tr>
-        ${list.map(p => `<tr><td>${esc(p.name)}</td><td>${esc(p.phone || '-')}</td>${isS ? `<td>${money(p.advance || 0)}</td>` : ''}
-        <td><button class="del" onclick="delPerson('${kind}','${p.id}')">✕</button></td></tr>`).join('') || '<tr><td colspan="4">Nothing yet</td></tr>'}
+        <tr><th>Name</th>${isS ? '<th>Advance</th>' : '<th>Row No.</th>'}<th></th></tr>
+        ${list.slice().sort((a, b) => (Number(a.excelRow) || 1e9) - (Number(b.excelRow) || 1e9)).map(p => `<tr><td>${esc(p.name)}</td>${isS ? `<td>${money(p.advance || 0)}</td>` : `<td><input class="xl-row" type="number" inputmode="numeric" min="1" max="1000" value="${p.excelRow || ''}" aria-label="Row number for ${esc(p.name)}" onchange="setBuyerRow('${p.id}', this)"></td>`}
+        <td><button class="del" onclick="delPerson('${kind}','${p.id}')">✕</button></td></tr>`).join('') || '<tr><td colspan="3">Nothing yet</td></tr>'}
         </table></div>`);
+}
+function buyerRowCheck(raw, selfId) {
+    const t = String(raw).trim();
+    if (!t) return { row: null };
+    const n = Number(t);
+    if (!Number.isInteger(n) || n < 1 || n > 1000) return { error: 'Enter a row number between 1 and 1000' };
+    const other = db.buyers.find(x => x.id !== selfId && Number(x.excelRow) === n);
+    if (other) return { error: `Row ${n} is already used by ${other.name}` };
+    return { row: n };
+}
+function setBuyerRow(id, input) {
+    const b = db.buyers.find(x => x.id === id); if (!b) return;
+    const r = buyerRowCheck(input.value, id);
+    if (r.error) { input.value = b.excelRow || ''; return toast(r.error); }
+    if (r.row) b.excelRow = r.row; else delete b.excelRow;
+    save(); render(); toast(r.row ? `Row ${r.row} saved ✔` : 'Row removed');
 }
 function addPerson(kind) {
     const name = $('#pName').value.trim();
     if (!name) return toast('Enter a name');
-    const p = { id: uid(), name, phone: $('#pPhone').value.trim() };
+    const p = { id: uid(), name };
+    if (kind === 'buyer') {
+        const r = buyerRowCheck($('#pRow').value, null);
+        if (r.error) return toast(r.error);
+        if (r.row) p.excelRow = r.row;
+    }
     if (kind === 'seller') { p.advance = +$('#pAdv').value || 0; p.weekly = +$('#pWeek').value || 0; db.sellers.push(p); }
     else db.buyers.push(p);
     save(); render(); peopleModal(kind); toast('Saved ✔');
@@ -249,13 +270,13 @@ function entryModal(type, manual) {
     const title = manual ? '✍️ Manual Entry' : type === 'buy' ? '🥛 Buy Milk' : '💵 Sell Milk';
     const list = type === 'buy' ? db.sellers : db.buyers;
     if (!manual && !list.length) {
-        return openModal(title, `<p>Please add a ${type === 'buy' ? 'seller' : 'buyer'} first.</p>
-        <button class="btn" onclick="actions.${type === 'buy' ? 'seller' : 'buyer'}()">Add ${type === 'buy' ? 'Seller' : 'Buyer'}</button>`);
+        return openModal(title, `<p>Please add a ${type === 'buy' ? 'customer' : 'seller'} first.</p>
+        <button class="btn" onclick="actions.${type === 'buy' ? 'seller' : 'buyer'}()">Add ${type === 'buy' ? 'Customer' : 'Seller'}</button>`);
     }
     openModal(title, `
-        ${manual ? `<div class="row2"><div><label>Type</label><select id="eType" onchange="swapPeople()"><option value="buy">Buy (from Seller)</option><option value="sell">Sell (to Buyer)</option></select></div>
+        ${manual ? `<div class="row2"><div><label>Type</label><select id="eType" onchange="swapPeople()"><option value="buy">Buy (from Customer)</option><option value="sell">Sell (to Seller)</option></select></div>
         <div><label>Date</label><input id="eDate" type="date" value="${todayStr()}"></div></div>` : `<input id="eType" type="hidden" value="${type}">`}
-        <label>${type === 'buy' ? 'Seller' : 'Buyer'}</label><select id="ePerson">${opts(type)}</select>
+        <label>${type === 'buy' ? 'Customer' : 'Seller'}</label><select id="ePerson">${opts(type)}</select>
         <label>Shift</label><select id="eShift"><option value="morning" ${nowShift() === 'morning' ? 'selected' : ''}>🌅 Morning</option><option value="evening" ${nowShift() === 'evening' ? 'selected' : ''}>🌇 Evening</option></select>
         <div class="row2"><div><label>Milk (Litres)</label><input id="eLit" type="number" step="0.01" oninput="calcEntry()"></div>
         <div><label>Rate (Rs/L)</label><input id="eRate" type="number" step="0.01" oninput="calcEntry()"></div></div>
@@ -274,7 +295,7 @@ function calcEntry() { $('#eTotal').textContent = 'Total: ' + money((+$('#eLit')
 function saveEntry() {
     const type = $('#eType').value, personId = $('#ePerson').value;
     const litres = +$('#eLit').value, rate = +$('#eRate').value;
-    if (!personId) return toast('Select a seller/buyer');
+    if (!personId) return toast('Select a customer/seller');
     if (!litres || litres <= 0) return toast('Enter milk litres');
     db.entries.push({
         id: uid(), ts: String(Date.now()), type, personId, date: $('#eDate') ? $('#eDate').value : todayStr(),
@@ -317,7 +338,7 @@ function rpRange() {
 function rpModel() {
     const r = rpRange(), all = rp.type === 'all';
     const typeName = t => (t === 'buy' ? 'Collection' : 'Sale');
-    const who = rp.type === 'buy' ? 'Customer' : rp.type === 'sell' ? 'Buyer' : 'Name';
+    const who = rp.type === 'buy' ? 'Customer' : rp.type === 'sell' ? 'Seller' : 'Name';
     const shiftName = s => (s === 'morning' ? 'Morning' : s === 'evening' ? 'Evening' : s || '');
     const rows = db.entries.filter(e => r.test(e) && (all || e.type === rp.type))
         .sort((a, b) => a.date.localeCompare(b.date) || (a.shift === b.shift ? 0 : a.shift === 'morning' ? -1 : 1) || personName(a).localeCompare(personName(b)));
@@ -377,7 +398,7 @@ function printModal() {
             <label>Layout</label>
             <select onchange="rpSet('mode',this.value)">
                 <option value="detail" ${rp.mode === 'detail' ? 'selected' : ''}>Detailed – every entry</option>
-                <option value="summary" ${rp.mode === 'summary' ? 'selected' : ''}>Summary – one line per ${rp.type === 'sell' ? 'buyer' : 'customer'}</option></select>
+                <option value="summary" ${rp.mode === 'summary' ? 'selected' : ''}>Summary – one line per ${rp.type === 'sell' ? 'seller' : 'customer'}</option></select>
         </div>
         <p class="note">${esc(m.sub[0])}</p>
         ${m.totals.map(t => stat(rp.type === 'all' ? t.label.replace('TOTAL ', '') : '', t)).join('')}
@@ -620,7 +641,7 @@ function systemModal() {
         </div>
         <button class="btn sys-link" onclick="changePwModal()">🔑 Change Password</button>
         ${admin ? `<button class="btn red" onclick="clearAll()">🗑️ Delete all data</button>
-        <p class="note">Entries: ${db.entries.length} · Sellers: ${db.sellers.length} · Buyers: ${db.buyers.length}</p>` : ''}`);
+        <p class="note">Entries: ${db.entries.length} · Customers: ${db.sellers.length} · Sellers: ${db.buyers.length}</p>` : ''}`);
 }
 function applyDark() { document.body.classList.toggle('dark', !!db.dark); }
 function toggleDark() {
@@ -628,7 +649,7 @@ function toggleDark() {
     const b = $('#darkSwitch'); if (b) b.setAttribute('aria-checked', !!db.dark);
 }
 async function clearAll() {
-    const go = await cloud.ask({ title: 'Delete all data?', text: 'This deletes all sellers, buyers and entries from this phone AND the online database. Login accounts are kept. This cannot be undone.', ok: 'Continue', cancel: 'Cancel' });
+    const go = await cloud.ask({ title: 'Delete all data?', text: 'This deletes all customers, sellers and entries from this phone AND the online database. Login accounts are kept. This cannot be undone.', ok: 'Continue', cancel: 'Cancel' });
     if (!go) return;
     const pw = await cloud.ask({ title: 'Confirm with your password', text: 'Enter your admin password to delete all data.', ok: 'Delete everything', cancel: 'Cancel', input: true, placeholder: 'Admin password', minLen: 1 });
     if (!pw) return;
@@ -648,18 +669,13 @@ const SHIFTS = {
 };
 
 function sellerModal() {
-    openModal('👤 Add New Seller', `
-        <div class="form-hero"><span>🧑‍🌾</span><div><b>Register a New Seller</b><p>Farmer details and milk shift</p></div></div>
+    openModal('👤 Add New Customer', `
+        <div class="form-hero"><span>🧑‍🌾</span><div><b>Register a New Customer</b><p>Farmer details and milk shift</p></div></div>
         <form id="sellerForm" class="seller-form" onsubmit="return addSeller(event)" novalidate>
             <div class="field">
-                <label for="sName">Seller Name <i>*</i></label>
+                <label for="sName">Customer Name <i>*</i></label>
                 <input id="sName" placeholder="Farmer's name" autocomplete="off" oninput="clearErr('sName')">
                 <small class="err" id="eName"></small>
-            </div>
-            <div class="field">
-                <label for="sPhone">Phone Number <i>*</i></label>
-                <input id="sPhone" type="tel" inputmode="numeric" maxlength="15" placeholder="03xx-xxxxxxx" autocomplete="off" oninput="clearErr('sPhone')">
-                <small class="err" id="ePhone"></small>
             </div>
             <div class="field">
                 <label for="sShift">Milk Collection Shift <i>*</i></label>
@@ -679,23 +695,23 @@ function sellerModal() {
                 <small class="err" id="eType"></small>
             </div>
             <div class="field">
-                <label for="sXlRow">Excel Row <small>(optional)</small></label>
-                <input id="sXlRow" type="number" inputmode="numeric" min="1" max="1000" placeholder="Row number in the Excel sheet, e.g. 30" autocomplete="off" oninput="clearErr('sXlRow')">
+                <label for="sXlRow">Row No. <small>(optional, order in the Weekly Sheet)</small></label>
+                <input id="sXlRow" type="number" inputmode="numeric" min="1" max="1000" placeholder="e.g. 30" autocomplete="off" oninput="clearErr('sXlRow')">
                 <small class="err" id="eXlRow"></small>
             </div>
-            <button type="submit" class="btn">➕ Add Seller</button>
+            <button type="submit" class="btn">➕ Add Customer</button>
         </form>
-        <h4 class="list-title">Saved Sellers (${db.sellers.length})</h4>
+        <h4 class="list-title">Saved Customers (${db.sellers.length})</h4>
         <div class="table-wrap"><table>
-            <tr><th>Name</th><th>Phone</th><th>Shift</th><th>Type</th><th>Excel Row</th><th></th></tr>
-            ${db.sellers.map(s => `<tr><td>${esc(s.name)}</td><td>${esc(s.phone || '-')}</td><td>${esc(SHIFTS[s.shift] || '-')}</td>
+            <thead><tr><th></th><th>Name</th><th>Shift</th><th>Type</th><th>Row No.</th><th></th></tr></thead><tbody id="sellerSortBody">
+            ${sellersByRow().map(s => `<tr data-sid="${s.id}"><td class="dg-cell"><span class="dg-h" title="Hold and drag to change the order" aria-label="Drag to reorder ${esc(s.name)}" onpointerdown="sellerDragStart(event)">☰</span></td><td>${esc(s.name)}</td><td>${esc(SHIFTS[s.shift] || '-')}</td>
             <td><button type="button" class="badge ${s.type === 'ts' ? 'sell' : 'buy'}" style="border:0;cursor:pointer" title="Click to change the payment type" onclick="setSellerType('${s.id}','${s.type === 'ts' ? 'normal' : 'ts'}')">${s.type === 'ts' ? 'TS' : 'Normal'}</button></td>
-            <td><input class="xl-row" type="number" inputmode="numeric" min="1" max="1000" value="${s.excelRow || ''}" aria-label="Excel row for ${esc(s.name)}" onchange="setExcelRow('${s.id}', this)"></td>
-            <td><button class="del" onclick="delPerson('seller','${s.id}')">✕</button></td></tr>`).join('') || '<tr><td colspan="6">No sellers yet</td></tr>'}
-        </table></div>`);
+            <td><input class="xl-row" type="number" inputmode="numeric" min="1" max="1000" value="${s.excelRow || ''}" aria-label="Row number for ${esc(s.name)}" onchange="setExcelRow('${s.id}', this)"></td>
+            <td><button class="del" onclick="delPerson('seller','${s.id}')">✕</button></td></tr>`).join('') || '<tr><td colspan="6">No customers yet</td></tr>'}
+        </tbody></table></div>`);
 }
 
-// Row of this seller in the weekly Excel sheet (the Excel service reads it online)
+// Row number of a seller: decides the order in the Weekly Sheet
 function xlRowCheck(raw, selfId) {
     const t = String(raw).trim();
     if (!t) return { row: null };
@@ -710,7 +726,68 @@ function setExcelRow(id, input) {
     const r = xlRowCheck(input.value, id);
     if (r.error) { input.value = s.excelRow || ''; return toast(r.error); }
     if (r.row) s.excelRow = r.row; else delete s.excelRow;
-    save(); toast(r.row ? `Excel row ${r.row} saved ✔` : 'Excel row removed');
+    save(); toast(r.row ? `Row ${r.row} saved ✔` : 'Row removed');
+}
+
+// Saved Customers are listed in Weekly Sheet order (Row No.); sellers without a Row No. stay at the end
+const sellersByRow = () => db.sellers.slice().sort((a, b) => (Number(a.excelRow) || 1e9) - (Number(b.excelRow) || 1e9));
+
+// Drag & drop order: hold the ☰ handle, move the seller up or down and release. Row Nos. are updated automatically.
+function sellerDragStart(ev) {
+    if (isEmp() || (ev.button !== undefined && ev.button > 0)) return;
+    ev.preventDefault();
+    const handle = ev.currentTarget, row = handle.closest('tr'), body = row.parentNode;
+    try { handle.setPointerCapture(ev.pointerId); } catch (e) { }
+    row.classList.add('dragging');
+    let scroller = body;
+    while (scroller && scroller !== document.body) {
+        const o = getComputedStyle(scroller).overflowY;
+        if ((o === 'auto' || o === 'scroll') && scroller.scrollHeight > scroller.clientHeight) break;
+        scroller = scroller.parentElement;
+    }
+    if (!scroller || scroller === document.body) scroller = null;
+    let y = ev.clientY;
+    const place = () => {
+        for (const r of body.querySelectorAll('tr[data-sid]')) {
+            if (r === row) continue;
+            const b = r.getBoundingClientRect();
+            if (y > b.top && y < b.bottom) {
+                if (y < b.top + b.height / 2) { if (r.previousElementSibling !== row) body.insertBefore(row, r); }
+                else if (r.nextElementSibling !== row) body.insertBefore(row, r.nextSibling);
+                break;
+            }
+        }
+    };
+    const tick = setInterval(() => {
+        const r = scroller ? scroller.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
+        if (y < r.top + 60) (scroller || window).scrollBy(0, -12);
+        else if (y > r.bottom - 60) (scroller || window).scrollBy(0, 12);
+        place();
+    }, 30);
+    const move = e => { y = e.clientY; place(); };
+    const end = () => {
+        clearInterval(tick); row.classList.remove('dragging');
+        handle.removeEventListener('pointermove', move);
+        handle.removeEventListener('pointerup', end);
+        handle.removeEventListener('pointercancel', end);
+        sellerApplyOrder(body);
+    };
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', end);
+    handle.addEventListener('pointercancel', end);
+}
+
+// Give the sellers their Row Nos. in the new order (the Row Nos. already in use are re-used, so the numbering stays as it was)
+function sellerApplyOrder(body) {
+    const cur = [...body.querySelectorAll('tr[data-sid]')].map(r => db.sellers.find(s => s.id === r.dataset.sid)).filter(Boolean);
+    const pool = cur.map(s => Number(s.excelRow)).filter(n => n > 0).sort((a, b) => a - b);
+    let next = pool.length ? pool[pool.length - 1] : 0;
+    const nums = cur.map((s, i) => pool[i] || ++next);
+    if (cur.every((s, i) => Number(s.excelRow) === nums[i])) return;
+    cur.forEach((s, i) => { s.excelRow = nums[i]; });
+    save();
+    body.querySelectorAll('tr[data-sid]').forEach(r => { const s = db.sellers.find(x => x.id === r.dataset.sid), inp = r.querySelector('.xl-row'); if (s && inp) inp.value = s.excelRow || ''; });
+    toast('Order saved ✔');
 }
 
 // Switch a saved customer between Normal (litres × rate) and TS (Fat + LR, TS × rate)
@@ -746,24 +823,20 @@ function normalizePhone(raw) {
 function addSeller(ev) {
     ev.preventDefault();
     const name = $('#sName').value.trim().replace(/\s+/g, ' ');
-    const phone = normalizePhone($('#sPhone').value.trim());
     const shift = $('#sShift').value;
     const type = $('#sType').value === 'ts' ? 'ts' : 'normal';
     let ok = true;
 
-    if (name.length < 2) { setErr('sName', 'Seller name is required'); ok = false; }
-    if (!$('#sPhone').value.trim()) { setErr('sPhone', 'Phone number is required'); ok = false; }
-    else if (!/^03\d{9}$/.test(phone)) { setErr('sPhone', 'Enter a valid number (e.g. 03001234567)'); ok = false; }
-    else if (db.sellers.some(s => s.phone === phone)) { setErr('sPhone', 'This number is already saved'); ok = false; }
+    if (name.length < 2) { setErr('sName', 'Customer name is required'); ok = false; }
     if (!shift) { setErr('sShift', 'Select the milk collection shift'); ok = false; }
     const xl = xlRowCheck($('#sXlRow').value, null);
     if (xl.error) { setErr('sXlRow', xl.error); ok = false; }
     if (!ok) return false;
 
-    const seller = { id: uid(), name, phone, shift, type, advance: 0 };
+    const seller = { id: uid(), name, shift, type, advance: 0 };
     if (xl.row) seller.excelRow = xl.row;
     db.sellers.push(seller);
-    save(); render(); sellerModal(); toast('Seller added ✔');
+    save(); render(); sellerModal(); toast('Customer added ✔');
     return false;
 }
 
@@ -785,7 +858,7 @@ function buyMilkModal() {
     if (!buySellers().length) {
         return openModal('🥛 Buy Milk', isEmp()
             ? `<p>No customers are assigned to you for your shift yet. Please contact the Admin.</p>`
-            : `<p>Please add a seller first.</p><button class="btn" onclick="actions.seller()">➕ Add Seller</button>`);
+            : `<p>Please add a customer first.</p><button class="btn" onclick="actions.seller()">➕ Add Customer</button>`);
     }
     openModal('🥛 Buy Milk', `
         <div class="form-hero"><span>🥛</span><div><b>Milk Collection Entry</b><p>Select a customer and enter the quantity</p></div></div>
@@ -956,7 +1029,8 @@ function cellValue(pid, d, s) {
     const m = cellEntries(pid, d, s);
     return m.length ? String(Math.round(sum(m, e => e.litres) * 100) / 100) : '';
 }
-const sumCell = (d, s) => sum(db.entries.filter(e => e.type === 'buy' && e.date === d && e.shift === s && inScope(e.personId) && !isTsSeller(e.personId)), e => e.litres);
+const colShifts = s => s === 'evening' ? ['evening', 'afternoon'] : [s];
+const sumCell = (d, s, ts) => sum(db.entries.filter(e => e.type === 'buy' && e.date === d && colShifts(s).includes(e.shift) && inScope(e.personId) && isTsSeller(e.personId) === !!ts), e => e.litres);
 // Employees may edit only today's entries, for their own shift and assigned customers
 const canEditCell = (pid, d, s) => !isEmp() || (d === todayStr() && empShifts().includes(s) && inScope(pid));
 
@@ -995,9 +1069,11 @@ function saveCell(pid, date, shift, raw, fromSheet) {
     save();
 }
 
-function cellInput(pid, d, s) {
-    return `<input class="mp-in" inputmode="decimal" enterkeyhint="next" autocomplete="off" placeholder="—" value="${cellValue(pid, d, s)}" ${canEditCell(pid, d, s) ? '' : 'readonly tabindex="-1"'}
-        data-pid="${pid}" data-date="${d}" data-shift="${s}" oninput="onCellInput(this)" onchange="onCellChange(this)" onfocus="this.select()">`;
+function cellInput(pid, d, s, kind) {
+    kind = kind || 'lit';
+    const v = kind === 'lit' ? cellValue(pid, d, s) : (() => { const m = cellEntries(pid, d, s); return m.length ? wkNumOrEmpty(m[0][kind]) : ''; })();
+    return `<input class="mp-in" inputmode="decimal" enterkeyhint="next" autocomplete="off" placeholder="—" value="${v}" ${canEditCell(pid, d, s) ? '' : 'readonly tabindex="-1"'}
+        data-pid="${pid}" data-date="${d}" data-shift="${s}" data-kind="${kind}" data-col="${s === 'afternoon' ? 'evening' : s}" oninput="onCellInput(this)" onchange="onCellChange(this)" onfocus="this.select()">`;
 }
 // Keyboard "Next / Enter": save this cell and jump to the next customer in the same column
 document.addEventListener('keydown', ev => {
@@ -1008,7 +1084,7 @@ document.addEventListener('keydown', ev => {
     el.value = cleanNum(el.value); if (el.value === '.') el.value = '';
     if (!el.readOnly) commitCell(el);
     const all = [...document.querySelectorAll('#manualPage .mp-in')]
-        .filter(x => x.dataset.date === el.dataset.date && x.dataset.shift === el.dataset.shift && !x.readOnly);
+        .filter(x => x.dataset.date === el.dataset.date && x.dataset.col === el.dataset.col && !x.readOnly);
     const nxt = all[all.indexOf(el) + 1];
     if (nxt) { nxt.focus(); nxt.select(); nxt.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
     else { el.blur(); toast('Last customer ✔'); }
@@ -1024,7 +1100,19 @@ function onCellChange(el) {
     commitCell(el);
 }
 function commitCell(el) {
-    saveCell(el.dataset.pid, el.dataset.date, el.dataset.shift, el.value);
+    const { pid, date, shift, kind } = el.dataset;
+    if (kind === 'fat' || kind === 'lr') {
+        if (canEditCell(pid, date, shift) && wkSetField(cellEntries(pid, date, shift), kind, el.value, 'milk')) save();
+        else if (el.value !== '') el.value = '';
+    } else {
+        const had = cellEntries(pid, date, shift).length;
+        saveCell(pid, date, shift, el.value, true);
+        const p = db.sellers.find(x => x.id === pid);
+        if (p && p.type === 'ts') {
+            if (!cellEntries(pid, date, shift).length) document.querySelectorAll('#manualPage .mp-in[data-kind=fat],#manualPage .mp-in[data-kind=lr]').forEach(x => { if (x.dataset.pid === pid && x.dataset.date === date && x.dataset.shift === shift) x.value = ''; });
+            else if (!had) toast('Now enter the Fat and LR for this entry');
+        }
+    }
     el.classList.add('saved'); setTimeout(() => el.classList.remove('saved'), 1200);
     updateManualTotals(); render();
     const st = $('#mpStatus'); if (st) { st.textContent = 'Saved ✔'; setTimeout(() => { st.textContent = 'Auto-save is on'; }, 1500); }
@@ -1033,13 +1121,16 @@ function commitCell(el) {
 function updateManualTotals() {
     const days = manualDays(), shifts = activeShifts();
     document.querySelectorAll('#manualPage [data-tot]').forEach(td => {
-        const [d, s] = td.dataset.tot.split('|'); td.textContent = lit(sumCell(d, s));
+        const [d, s, g] = td.dataset.tot.split('|'); td.textContent = lit(sumCell(d, s, g === '1'));
     });
     document.querySelectorAll('#manualPage [data-rowtot]').forEach(td => {
-        td.textContent = lit(sum(days.flatMap(d => shifts.map(s => cellEntries(td.dataset.rowtot, d, s))).flat(), e => e.litres));
+        const all = shifts.includes('evening') ? [...shifts, 'afternoon'] : shifts;
+        td.textContent = lit(sum(days.flatMap(d => all.map(s => cellEntries(td.dataset.rowtot, d, s))).flat(), e => e.litres));
     });
-    const g = document.querySelector('#manualPage [data-grand]');
-    if (g) g.textContent = lit(sum(days.flatMap(d => shifts.map(s => sumCell(d, s))), x => x));
+    document.querySelectorAll('#manualPage [data-grand]').forEach(g => {
+        const ts = g.dataset.grand === '1';
+        g.textContent = lit(sum(days.flatMap(d => shifts.map(s => sumCell(d, s, ts))), x => x));
+    });
 }
 
 function renderManual() {
@@ -1050,35 +1141,50 @@ function renderManual() {
         : parse(manual.date).toLocaleDateString('en-GB', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' });
 
     const sellers = manualSellers();
-    const tsCount = scopeSellers().length - sellers.length;
-    const tsNote = tsCount ? `<p class="note" style="padding:0 18px 10px">${tsCount} TS customer${tsCount > 1 ? 's are' : ' is'} not shown here — add their milk from Buy Milk with Fat and LR.</p>` : '';
+    const tsList = scopeSellers().filter(p => p.type === 'ts');
+    const week = manual.week, evOn = shifts.includes('evening');
+    const dl = d => parse(d).toLocaleDateString('en-GB', { weekday: 'short' }) + '<br>' + parse(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
+    const canAft = !isEmp() || empShifts().includes('afternoon');
+    // A customer gets a second "Afternoon" row when the shift allows it (or afternoon milk already exists)
+    const hasAft = p => evOn && ((canAft && (p.shift === 'afternoon' || p.shift === 'all')) || days.some(d => cellEntries(p.id, d, 'afternoon').length));
+    const blk = '<td class="mp-blk"></td>';
+    const cols = days.length * shifts.length;
+    // one row of cells for a customer (litres / fat / LR); `aft` = the afternoon row: Morning is blocked, milk goes in the Evening column
+    const cells = (p, kind, aft) => days.map(d => shifts.map(s => (aft && s === 'morning') ? blk : `<td>${cellInput(p.id, d, aft ? 'afternoon' : s, kind)}</td>`).join('')).join('');
+    const sn = (c, extra) => week ? `<td class="s1">${c}</td>` : `<td>${c}</td>`;
+    const nameTd = (txt, cls) => `<td class="mp-name ${week ? 's2 ' : ''}${cls || ''}">${txt}</td>`;
+    const rowTot = p => `<td class="mp-rt" data-rowtot="${p.id}"></td>`;
+    const head = () => week
+        ? `<thead><tr><th rowspan="2" class="s1">#</th><th rowspan="2" class="s2">Customer</th>
+            ${days.map(d => `<th colspan="${shifts.length}" class="${d === today ? 'today' : ''}">${dl(d)}</th>`).join('')}<th rowspan="2">Total</th></tr>
+            <tr>${days.map(d => shifts.map(s => `<th class="${d === today ? 'today' : ''}">${s === 'morning' ? 'M' : 'E'}</th>`).join('')).join('')}</tr></thead>`
+        : `<thead><tr><th style="width:44px">#</th><th style="text-align:left">Customer Name</th>${shifts.map(s => `<th>${MSH[s]}</th>`).join('')}</tr></thead>`;
+    const foot = g => week
+        ? `<tfoot><tr><td class="s1"></td><td class="mp-name s2">Total</td>${days.map(d => shifts.map(s => `<td data-tot="${d}|${s}|${g}"></td>`).join('')).join('')}<td data-grand="${g}"></td></tr></tfoot>`
+        : `<tfoot><tr><td></td><td class="mp-name">Total</td>${shifts.map(s => `<td data-tot="${manual.date}|${s}|${g}"></td>`).join('')}</tr></tfoot>`;
+    const tail = p => week ? rowTot(p) : '';
+
+    // normal customers
+    const normalRows = sellers.map((p, i) => {
+        let h = `<tr>${sn(i + 1)}${nameTd(esc(p.name))}${cells(p, 'lit')}${tail(p)}</tr>`;
+        if (hasAft(p)) h += `<tr class="mp-aft">${sn('')}${nameTd(esc(p.name) + ' · Afternoon', 'mp-aftname')}${cells(p, 'lit', true)}${week ? '<td></td>' : ''}</tr>`;
+        return h;
+    }).join('');
+    // TS customers: litres + Fat + LR for every shift
+    const tsRows = tsList.map((p, i) => {
+        const set = aft => `<tr class="${aft ? 'mp-aft' : 'mp-tsn'}">${sn(aft ? '' : sellers.length + i + 1)}${nameTd(esc(p.name) + (aft ? ' · Afternoon' : ''), aft ? 'mp-aftname' : '')}${cells(p, 'lit', aft)}${week ? (aft ? '<td></td>' : rowTot(p)) : ''}</tr>
+            <tr class="mp-sub">${sn('')}${nameTd('Fat', 'mp-sublbl')}${cells(p, 'fat', aft)}${week ? '<td></td>' : ''}</tr>
+            <tr class="mp-sub">${sn('')}${nameTd('LR', 'mp-sublbl')}${cells(p, 'lr', aft)}${week ? '<td></td>' : ''}</tr>`;
+        return set(false) + (hasAft(p) ? set(true) : '');
+    }).join('');
+    const empty = scopeSellers().length === 0;
+    const normalTable = sellers.length ? `<table class="mp-table${week ? ' mp-reg' : ''}">${head()}<tbody>${normalRows}</tbody>${foot(0)}</table>` : '';
+    const tsTable = tsList.length ? `<h3 class="mp-sec">⚗️ TS Customers <small>litres · Fat · LR</small></h3><table class="mp-table mp-ts${week ? ' mp-reg' : ''}">${head()}<tbody>${tsRows}</tbody>${foot(1)}</table>` : '';
     let table;
-    if (!sellers.length) {
-        table = (scopeSellers().length ? `<p style="padding:18px">All your customers are TS type — add their milk from Buy Milk.</p>`
-            : isEmp() ? `<p style="padding:18px">No customers are assigned to you yet. Please contact the Admin.</p>`
-            : `<p style="padding:18px">Please add a seller first.</p><button class="btn" onclick="actions.seller()">➕ Add Seller</button>`) + tsNote;
-    } else if (!manual.week) {
-        table = `<table class="mp-table"><thead><tr><th style="width:44px">#</th><th style="text-align:left">Customer Name</th>
-            ${shifts.map(s => `<th>${MSH[s]}</th>`).join('')}</tr></thead><tbody>
-            ${sellers.map((p, i) => `<tr><td>${i + 1}</td><td class="mp-name">${esc(p.name)}</td>
-                ${shifts.map(s => `<td>${cellInput(p.id, manual.date, s)}</td>`).join('')}</tr>`).join('')}
-            </tbody><tfoot><tr><td></td><td class="mp-name">Total</td>
-            ${shifts.map(s => `<td data-tot="${manual.date}|${s}"></td>`).join('')}</tr></tfoot></table>` + tsNote;
-    } else {
-        const dl = d => parse(d).toLocaleDateString('en-GB', { weekday: 'short' }) + '<br>' + parse(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
-        table = `<table class="mp-table mp-reg"><thead>
-            <tr><th rowspan="2" class="s1">#</th><th rowspan="2" class="s2">Customer</th>
-            ${days.map(d => `<th colspan="${shifts.length}" class="${d === today ? 'today' : ''}">${dl(d)}</th>`).join('')}
-            <th rowspan="2">Total</th></tr>
-            <tr>${days.map(d => shifts.map(s => `<th class="${d === today ? 'today' : ''}">${s === 'morning' ? 'M' : 'E'}</th>`).join('')).join('')}</tr>
-            </thead><tbody>
-            ${sellers.map((p, i) => `<tr><td class="s1">${i + 1}</td><td class="mp-name s2">${esc(p.name)}</td>
-                ${days.map(d => shifts.map(s => `<td>${cellInput(p.id, d, s)}</td>`).join('')).join('')}
-                <td class="mp-rt" data-rowtot="${p.id}"></td></tr>`).join('')}
-            </tbody><tfoot><tr><td class="s1"></td><td class="mp-name s2">Total</td>
-            ${days.map(d => shifts.map(s => `<td data-tot="${d}|${s}"></td>`).join('')).join('')}
-            <td data-grand></td></tr></tfoot></table>` + tsNote;
-    }
+    if (empty) {
+        table = isEmp() ? `<p style="padding:18px">No customers are assigned to you yet. Please contact the Admin.</p>`
+            : `<p style="padding:18px">Please add a customer first.</p><button class="btn" onclick="actions.seller()">➕ Add Customer</button>`;
+    } else table = normalTable + tsTable;
 
     $('#manualPage').innerHTML = `
         <div class="mp-top"><button class="mp-back" onclick="showDashboard()">← Dashboard</button><h2>✍️ Manual Entry</h2></div>
@@ -1132,7 +1238,7 @@ function openSellPage() {
 function refreshSellBuyers() {
     const sel = $('#smBuyer'); if (!sel) return;
     const cur = sel.value;
-    sel.innerHTML = '<option value="">-- Select buyer --</option>' +
+    sel.innerHTML = '<option value="">-- Select seller --</option>' +
         db.buyers.map(b => `<option value="${b.id}">${esc(b.name)}</option>`).join('');
     sel.value = db.buyers.some(b => b.id === cur) ? cur : '';
     $('#smNoBuyer').hidden = db.buyers.length > 0;
@@ -1165,7 +1271,7 @@ function smContext() {
     smEditing = ex ? ex.id : null;
     $('#smUpdate').disabled = !smEditing;
     $('#smStatus').textContent = smEditing
-        ? '✏️ A sale is already saved for this buyer/date/shift — you can update it'
+        ? '✏️ A sale is already saved for this seller/date/shift — you can update it'
         : '🆕 New sale';
     smCalc(false);
 }
@@ -1184,7 +1290,7 @@ function smCalc(resetRate) {
     $('#smAmount').value = (b && ts !== null) ? smTwo(ts * rate) : '';
     const hint = $('#smRateHint');
     if (hint) hint.textContent = !b ? '' : (!smRateManual && rate === 0)
-        ? '⚠ No rate set for this buyer on this date. Set it in Rate Management.'
+        ? '⚠ No rate set for this seller on this date. Set it in Rate Management.'
         : '';
 }
 
@@ -1193,7 +1299,7 @@ function smCollect() {
     const b = $('#smBuyer').value, d = $('#smDate').value, s = $('#smShift').value;
     const vol = smNum('smVolume'), fat = smNum('smFat'), lr = smNum('smLR'), rate = smNum('smRate');
     let ok = true;
-    if (!b || !db.buyers.some(x => x.id === b)) { smErr('Buyer', 'Select a buyer'); ok = false; }
+    if (!b || !db.buyers.some(x => x.id === b)) { smErr('Buyer', 'Select a seller'); ok = false; }
     if (!(vol > 0)) { smErr('Volume', 'Enter the volume'); ok = false; }
     if (!(fat > 0)) { smErr('Fat', 'Enter the fat'); ok = false; }
     if (!(lr > 0)) { smErr('LR', 'Enter the LR'); ok = false; }
@@ -1219,7 +1325,7 @@ function smSave() {
 }
 
 function smUpdate() {
-    if (!smEditing) return toast('First select the buyer, date and shift of a saved sale');
+    if (!smEditing) return toast('First select the seller, date and shift of a saved sale');
     const v = smCollect(); if (!v) return;
     const e = db.entries.find(x => x.id === smEditing);
     if (!e) return smContext();
@@ -1258,13 +1364,13 @@ function rmSetParty(p) {
     const buyer = p === 'buyer';
     $('#rmTabSeller').classList.toggle('on', !buyer);
     $('#rmTabBuyer').classList.toggle('on', buyer);
-    $('#rmLegend').textContent = buyer ? 'Select Buyers' : 'Select Customers';
+    $('#rmLegend').textContent = buyer ? 'Select Sellers' : 'Select Customers';
     $('#rmRateLbl').textContent = buyer ? 'Rate per TS (Rs.)' : 'Rate per Liter (Rs.)';
-    $('#rmHeroText').textContent = buyer ? 'Set the selling rate for buyers' : 'Set the purchase rate for customers';
-    $('#rmNoCustText').textContent = buyer ? 'No buyers saved yet.' : 'No customers saved yet.';
+    $('#rmHeroText').textContent = buyer ? 'Set the selling rate for sellers' : 'Set the purchase rate for customers';
+    $('#rmNoCustText').textContent = buyer ? 'No sellers saved yet.' : 'No customers saved yet.';
     const link = $('#rmAddLink');
     link.dataset.action = buyer ? 'buyer' : 'seller';
-    link.textContent = buyer ? '+ Add Buyer' : '+ Add Seller';
+    link.textContent = buyer ? '+ Add Seller' : '+ Add Customer';
     $('#rmList').innerHTML = '';
     rmClear('Cust');
     refreshRateCustomers();
@@ -1361,7 +1467,7 @@ function refreshRateCustomers() {
 function rmSync() {
     const cbs = [...document.querySelectorAll('#rmList .rm-cb')], n = cbs.filter(c => c.checked).length;
     $('#rmAll').checked = cbs.length > 0 && n === cbs.length;
-    $('#rmCount').textContent = `${n} / ${cbs.length} ${rmParty === 'buyer' ? 'buyers' : 'customers'} selected`;
+    $('#rmCount').textContent = `${n} / ${cbs.length} ${rmParty === 'buyer' ? 'sellers' : 'customers'} selected`;
 }
 
 function rmHistory() {
@@ -1370,7 +1476,7 @@ function rmHistory() {
         : r.method === 'permanent' ? `From ${shortDate(r.from)}` : shortDate(r.from);
     $('#rmHistory').innerHTML = rows.length ? rows.map(r => {
         const p = [...db.sellers, ...db.buyers].find(x => x.id === r.personId);
-        const tag = r.party === 'buyer' ? 'Buyer' : 'Customer';
+        const tag = r.party === 'buyer' ? 'Seller' : 'Customer';
         return `<tr><td>${p ? esc(p.name) : '(deleted)'}<small class="rm-tag">${tag}</small></td><td><b>Rs. ${r.rate}</b></td><td>${RM_METHODS[r.method] || r.method}</td>
             <td>${period(r)}</td><td>${new Date(r.createdAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })}</td></tr>`;
     }).join('') : '<tr><td colspan="5" style="text-align:center">No rates applied yet</td></tr>';
@@ -1396,7 +1502,7 @@ function rmApply() {
     } else {
         from = todayStr();
     }
-    if (!ids.length) { rmErr('Cust', `Select at least one ${rmParty === 'buyer' ? 'buyer' : 'customer'}`); ok = false; }
+    if (!ids.length) { rmErr('Cust', `Select at least one ${rmParty === 'buyer' ? 'seller' : 'customer'}`); ok = false; }
     if (!ok) return toast('Please complete the required fields');
 
     const batch = uid(), stamp = Date.now();
@@ -1408,7 +1514,7 @@ function rmApply() {
 
     const when = m === 'range' ? `${shortDate(from)} – ${shortDate(to)}`
         : m === 'permanent' ? `From ${shortDate(from)} (Permanent)` : shortDate(from);
-    const msg = `✔ Rs. ${smR2(rate)} / L — ${ids.length} ${rmParty === 'buyer' ? 'buyer' : 'customer'}${ids.length > 1 ? 's' : ''} applied (${when})`;
+    const msg = `✔ Rs. ${smR2(rate)} / L — ${ids.length} ${rmParty === 'buyer' ? 'seller' : 'customer'}${ids.length > 1 ? 's' : ''} applied (${when})`;
     const done = $('#rmDone'); done.textContent = msg; done.hidden = false;
     toast('Rate applied ✔');
     $('#rmRate').value = '';
@@ -1544,7 +1650,7 @@ function renderPay() {
     $('#pmBody').innerHTML = data.length ? data.map(d => `<tr class="${d.litres || d.adv ? '' : 'pm-zero'}">
         <td><b>${esc(d.s.name)}</b>${d.ts > 0 ? `<small class="pm-sub">TS: ${pmN(d.ts)} · Rs. ${pmN(d.rate)} per TS</small>` : ''}${d.left > 0 ? `<small class="pm-sub">Remaining for next week: ${money(d.left)}</small>` : ''}${d.unrated ? `<small class="pm-warn">⚠ ${d.unrated} entries have no rate</small>` : ''}</td>
         <td>${pmN(d.litres)}</td><td>${pmN(d.amount)}</td><td>${pmN(d.adv)}</td><td><b>${pmN(d.net)}</b></td></tr>`).join('')
-        : '<tr><td colspan="5" style="text-align:center">Add a seller first</td></tr>';
+        : '<tr><td colspan="5" style="text-align:center">Add a customer first</td></tr>';
     $('#pmFoot').innerHTML = data.length ? `<tr><th>Total</th><th>${pmN(tMilk)}</th><th>${pmN(tAmt)}</th><th>${pmN(tAdv)}</th><th>${pmN(tNet)}</th></tr>` : '';
 
     const bad = sum(data, d => d.unrated);
@@ -1704,9 +1810,6 @@ function empModal() {
             <div class="field"><label for="empName">Employee Name <i>*</i></label>
                 <input id="empName" placeholder="Employee's name" autocomplete="off" oninput="empClear('Name')">
                 <small class="err" id="empErrName"></small></div>
-            <div class="field"><label for="empPhone">Mobile Number <i>*</i></label>
-                <input id="empPhone" type="tel" inputmode="numeric" maxlength="15" placeholder="03xx-xxxxxxx" autocomplete="off" oninput="empClear('Phone')">
-                <small class="err" id="empErrPhone"></small></div>
             <div class="field"><label for="empUser">Username <i>*</i></label>
                 <input id="empUser" placeholder="e.g. ali_01" autocomplete="off" autocapitalize="none" oninput="empClear('User')">
                 <small class="err" id="empErrUser"></small></div>
@@ -1737,7 +1840,7 @@ function empModal() {
                     </div>
                 </div>
                 <small class="emp-hint" id="empCount">0 / ${db.sellers.length} customers selected</small>`
-                : '<small class="emp-hint">No customers saved yet. Add a seller first.</small>'}
+                : '<small class="emp-hint">No customers saved yet. Add a customer first.</small>'}
                 <small class="err" id="empErrCust"></small></div>
 
             <button type="submit" class="btn" id="empSave">➕ Add Employee</button>
@@ -1785,7 +1888,6 @@ async function addEmployee(ev) {
     if (empBusy) return;
     ['Name', 'Phone', 'User', 'Pass', 'Shift', 'Join', 'Cust'].forEach(empClear);
     const name = $('#empName').value.trim().replace(/\s+/g, ' ');
-    const phone = normalizePhone($('#empPhone').value.trim());
     const username = $('#empUser').value.trim().toLowerCase();
     const pass = $('#empPass').value;
     const shift = $('#empCounter').checked ? 'all' : $('#empShift').value, joined = $('#empJoin').value, status = $('#empStatus').value;
@@ -1794,8 +1896,6 @@ async function addEmployee(ev) {
     let ok = true;
 
     if (name.length < 2) { empErr('Name', 'Enter the employee\'s name'); ok = false; }
-    if (!$('#empPhone').value.trim()) { empErr('Phone', 'Enter a mobile number'); ok = false; }
-    else if (!/^03\d{9}$/.test(phone)) { empErr('Phone', 'Enter a valid number (e.g. 03001234567)'); ok = false; }
     if (!/^[a-z0-9_]{3,20}$/.test(username)) { empErr('User', '3–20 characters: letters, numbers or _ only'); ok = false; }
     else if (empStore().some(e => e.username === username)) { empErr('User', 'This username is already taken'); ok = false; }
     if (pass.length < 6) { empErr('Pass', 'Password must be at least 6 characters'); ok = false; }
@@ -1807,7 +1907,7 @@ async function addEmployee(ev) {
 
     empBusy = true; $('#empSave').disabled = true;
     try {
-        await cloud.emp.create({ name, phone, username, password: pass, shift, joined, status, customers, counter });
+        await cloud.emp.create({ name, username, password: pass, shift, joined, status, customers, counter });
         empModal(); toast(`${name} added ✔`);
     } catch (err) {
         toast(err.message || 'Could not save the employee');
@@ -1823,8 +1923,7 @@ function empEditModal(id) {
             <div class="field"><label for="empId">Employee ID</label><input id="empId" value="${esc(e.empId)}" readonly></div>
             <div class="field"><label for="empName">Employee Name <i>*</i></label>
                 <input id="empName" value="${esc(e.name)}" autocomplete="off" oninput="empClear('Name')"><small class="err" id="empErrName"></small></div>
-            <div class="field"><label for="empPhone">Mobile Number <i>*</i></label>
-                <input id="empPhone" type="tel" inputmode="numeric" maxlength="15" value="${esc(e.phone || '')}" autocomplete="off" oninput="empClear('Phone')"><small class="err" id="empErrPhone"></small></div>
+            
             <div class="field"><label for="empUser">Username <i>*</i></label>
                 <input id="empUser" value="${esc(e.username)}" readonly autocomplete="off" autocapitalize="none" oninput="empClear('User')"><small class="err" id="empErrUser"></small></div>
             <div class="field"><label for="empPass">New Password</label>
@@ -1859,14 +1958,12 @@ async function empUpdate(ev, id) {
     const e = empStore().find(x => x.id === id); if (!e) return;
     ['Name', 'Phone', 'User', 'Pass', 'Shift', 'Join', 'Cust'].forEach(empClear);
     const name = $('#empName').value.trim().replace(/\s+/g, ' ');
-    const phone = normalizePhone($('#empPhone').value.trim());
     const username = $('#empUser').value.trim().toLowerCase();
     const pass = $('#empPass').value;
     const counter = $('#empCounter').checked;
     const customers = counter ? [] : [...document.querySelectorAll('#empList .emp-cb:checked')].map(c => c.value);
     let ok = true;
     if (name.length < 2) { empErr('Name', 'Enter the employee\'s name'); ok = false; }
-    if (!/^03\d{9}$/.test(phone)) { empErr('Phone', 'Enter a valid number (e.g. 03001234567)'); ok = false; }
     if (!/^[a-z0-9_]{3,20}$/.test(username)) { empErr('User', '3–20 characters: letters, numbers or _ only'); ok = false; }
     else if (username !== e.username) { empErr('User', 'Username cannot be changed'); ok = false; }
     if (pass && pass.length < 6) { empErr('Pass', 'Password must be at least 6 characters'); ok = false; }
@@ -1876,7 +1973,7 @@ async function empUpdate(ev, id) {
     if (!navigator.onLine) return toast('Internet is needed to edit an employee');
     empBusy = true; $('#empSave').disabled = true;
     try {
-        await cloud.emp.update(id, { name, phone, customers, password: pass, shift: counter ? 'all' : $('#empShift').value, joined: $('#empJoin').value, status: $('#empStatus').value, counter });
+        await cloud.emp.update(id, { name, customers, password: pass, shift: counter ? 'all' : $('#empShift').value, joined: $('#empJoin').value, status: $('#empStatus').value, counter });
         empModal(); toast(`${name} updated ✔`);
     } catch (err) {
         toast(err.message || 'Could not save the changes');
@@ -2097,15 +2194,15 @@ const slShiftOrder = s => (s === 'morning' ? 0 : s === 'afternoon' ? 1 : 2);
                 <button type="button" class="pill" data-slshift="evening">🌇 Evening</button>
             </div>
             <div class="sm-field">
-                <label for="slSearch">Search Buyer</label>
-                <input id="slSearch" type="search" placeholder="🔍 Search buyer name..." autocomplete="off">
+                <label for="slSearch">Search Seller</label>
+                <input id="slSearch" type="search" placeholder="🔍 Search seller name..." autocomplete="off">
             </div>
         </section>
 
         <section class="sm-card">
             <h4 class="sm-legend">Daily Sales Record</h4>
             <div class="table-wrap"><table class="sl-table">
-                <thead><tr><th>Buyer</th><th>TS</th><th>Amount</th><th></th></tr></thead>
+                <thead><tr><th>Seller</th><th>TS</th><th>Amount</th><th></th></tr></thead>
                 <tbody id="slBody"></tbody><tfoot id="slFoot"></tfoot>
             </table></div>
             <button type="button" class="sl-link" id="slNew">💵 Record a New Sale</button>
@@ -2173,7 +2270,7 @@ const cap = s => (s ? s.charAt(0).toUpperCase() + s.slice(1) : '');
 
 function slDelete(id) {
     const e = db.entries.find(x => x.id === id && x.type === 'sell'); if (!e) return;
-    if (!confirm(`Delete this sale?\n${e.buyerName || 'Buyer'} · ${lit(e.litres)} · ${slDate(e.date)}`)) return;
+    if (!confirm(`Delete this sale?\n${e.buyerName || 'Seller'} · ${lit(e.litres)} · ${slDate(e.date)}`)) return;
     db.entries = db.entries.filter(x => x.id !== id); save(); render(); toast('Sale deleted');
 }
 
@@ -2252,7 +2349,7 @@ applyDark();
 
 /* ---------- Login ---------- */
 const SESSION_KEY = 'cheemaSession';
-const ADMIN_ONLY = ['seller', 'buyer', 'sell', 'addEmployee', 'sales', 'rates', 'rate', 'payment', 'print', 'backup'];
+const ADMIN_ONLY = ['seller', 'buyer', 'sell', 'addEmployee', 'empReport', 'sales', 'rates', 'rate', 'payment', 'print', 'backup'];
 let loginMode = 'admin', loginBusy = false, loginFails = 0, loginLockUntil = 0;
 
 function readSession() {
@@ -2520,7 +2617,7 @@ function wkData() {
         let bk = blocks.get(e.personId);
         if (!bk) {
             const by = db.buyers.find(x => x.id === e.personId);
-            bk = newBlock(e.personId, (by && by.name) || e.buyerName || 'Buyer');
+            bk = newBlock(e.personId, (by && by.name) || e.buyerName || 'Seller');
             blocks.set(e.personId, bk);
         }
         const l = Number(e.litres) || 0;
@@ -2544,7 +2641,7 @@ function wkData() {
     return {
         drops, start, sellers, grid: N.grid, amt: N.amt, rate: N.rate, aGrid: N.aG,
         tsSellers, taGrid: T.aG, taFat: T.aF, taLr: T.aL, taTs: T.aT, tGrid: T.grid, tAmt: T.amt, tRate: T.rate, tFat: T.fat, tLr: T.lr, tTs: T.ts,
-        blocks: [...blocks.values()].sort((a, b) => a.name.localeCompare(b.name))
+        blocks: [...blocks.values()].sort((a, b) => { const ra = Number((db.buyers.find(x => x.id === a.id) || {}).excelRow) || 1e9, rb = Number((db.buyers.find(x => x.id === b.id) || {}).excelRow) || 1e9; return ra - rb || a.name.localeCompare(b.name); })
     };
 }
 
@@ -2554,6 +2651,7 @@ const wkCls = c => (c % 2 === 0 ? 'ev' : 'mo');
 function wkRender() {
     const pg = $('#weekPage'); if (!pg || pg.hidden) return;
     const { start, sellers, grid, amt, rate, aGrid, tsSellers, taGrid, taFat, taLr, taTs, tGrid, tAmt, tRate, tFat, tLr, tTs, blocks, drops } = wkData();
+    const sn = n => `<span class="wk-sn">${n}</span>`;
     const end = addDays(start, 7);
     $('#wkLabel').textContent = `Monday evening – Monday morning · ${longDate(start)} – ${longDate(end)}`;
     $('#wkPrev').nextElementSibling.classList.toggle('active', wk.offset === 0);
@@ -2565,6 +2663,8 @@ function wkRender() {
     for (let d = 1; d <= 6; d++) h2 += '<th class="wk-sub">Morn</th><th class="wk-sub">Eve</th>';
     h2 += '<th class="wk-sub">Morn</th></tr>';
     const colT = new Array(14).fill(0);
+    // Volume rows: an evening + the next morning shown together in one box (afternoon milk is already part of the evening column)
+    const pairTot = arr => { let h = ''; for (let c = 0; c < 14; c += 2) h += `<td colspan="2">${Math.round((arr[c] + arr[c + 1]) * 10) / 10}</td>`; return h; };
     let body = '', all = 0, allAmt = 0;
     // column -> date / shift (column 0 = Monday evening, 1 = Tuesday morning, ...)
     const cellDate = c => fmt(addDays(start, Math.floor((c + 1) / 2)));
@@ -2581,12 +2681,16 @@ function wkRender() {
     const hasAf = (s, a) => s.shift === 'afternoon' || s.shift === 'all' || a.some(v => v > 0);
     // Afternoon row: milk goes in the Evening columns only; Morning columns are blocked
     const blk = c => `<td class="${wkCls(c)} wk-blk"></td>`;
+    // Line colour (admin): tap a customer's name, choose a colour; tap the name again to clear it. Saved per week.
+    wkMarkWeek = fmt(start);
+    const marks = (!isEmp() && db.wkMarks && db.wkMarks[wkMarkWeek]) || {};
+    const mkAttr = (id, extra) => { const m = marks[id]; return (m || extra) ? ` class="${[extra, m ? 'wk-mk wk-mk-' + m : ''].filter(Boolean).join(' ')}"` : ''; };
     sellers.forEach((s, i) => {
         const r = grid[i], a = aGrid[i], af = hasAf(s, a), span = af ? ' rowspan="2"' : '';
         const t = r.reduce((x, y) => x + y, 0) + a.reduce((x, y) => x + y, 0); all += t; allAmt += amt[i];
         r.forEach((v, c) => colT[c] += v + a[c]);
-        body += `<tr><td class="wk-name">${esc(s.name)}</td>${r.map((v, c) => cellTd(s.id, c, wkNum(v))).join('')}<td class="wk-tot"${span}>${t ? t.toFixed(1) : '0.0'}</td>${rateTd('rate', s.id, rate[i]).replace('<td ', '<td' + span + ' ')}<td class="wk-amt adm-only"${span}>${Math.round(amt[i])}</td></tr>`;
-        if (af) body += `<tr class="wk-afr"><td class="wk-name">${esc(s.name)} · Aft</td>${a.map((v, c) => c % 2 ? blk(c) : cellTd(s.id, c, wkNum(v), 'lit', '', 'afternoon')).join('')}</tr>`;
+        body += `<tr${mkAttr(s.id)}><td class="wk-name${isEmp() ? '' : ' wk-mkbtn'}"${isEmp() ? '' : ` data-mk="${s.id}"`}>${sn(i + 1)}${esc(s.name)}</td>${r.map((v, c) => cellTd(s.id, c, wkNum(v))).join('')}<td class="wk-tot"${span}>${t ? t.toFixed(1) : '0.0'}</td>${rateTd('rate', s.id, rate[i]).replace('<td ', '<td' + span + ' ')}<td class="wk-amt adm-only"${span}>${Math.round(amt[i])}</td></tr>`;
+        if (af) body += `<tr${mkAttr(s.id, 'wk-afr')}><td class="wk-name">${esc(s.name)} · Aft</td>${a.map((v, c) => c % 2 ? blk(c) : cellTd(s.id, c, wkNum(v), 'lit', '', 'afternoon')).join('')}</tr>`;
     });
     if (!sellers.length) body = '<tr><td colspan="18" style="padding:20px;text-align:center">No customers yet</td></tr>';
     const foot = `<tr class="wk-black"><td class="wk-name">Total</td>${colT.map(v => `<td>${Math.round(v * 10) / 10}</td>`).join('')}<td>${all.toFixed(1)}</td><td class="adm-only"></td><td class="adm-only">${Math.round(allAmt)}</td></tr>`;
@@ -2604,7 +2708,7 @@ function wkRender() {
             l.forEach((v, c) => { tsColT[c] += v + al[c]; });
             const sub = v => v.reduce((a, b) => a + b, 0);
             const tailEmpty = '<td class="wk-tot"></td><td class="adm-only"></td><td class="adm-only"></td></tr>';
-            tsBlock += tsRow(esc(s.name), l.map((v, c) => cellTd(s.id, c, wkNum(v))), 'wk-b-name') + `<td class="wk-tot">${af ? (sub(l) ? sub(l).toFixed(1) : '0.0') : (t ? t.toFixed(1) : '0.0')}</td><td class="wk-rate adm-only"></td><td class="wk-amt adm-only"></td></tr>`;
+            tsBlock += tsRow(sn(sellers.length + i + 1) + esc(s.name), l.map((v, c) => cellTd(s.id, c, wkNum(v))), 'wk-b-name') + `<td class="wk-tot">${af ? (sub(l) ? sub(l).toFixed(1) : '0.0') : (t ? t.toFixed(1) : '0.0')}</td><td class="wk-rate adm-only"></td><td class="wk-amt adm-only"></td></tr>`;
             tsBlock += tsRow('Fat', l.map((v, c) => cellTd(s.id, c, v ? (tFat[i][c] / v).toFixed(1) : '', 'fat')), 'wk-b-fat') + tailEmpty;
             const lrTail = af ? tailEmpty : '<td class="wk-tot wk-lbl">Total TS</td><td class="wk-lbl adm-only">Rate / TS</td><td class="wk-lbl adm-only">Payment</td></tr>';
             tsBlock += tsRow('LR', l.map((v, c) => cellTd(s.id, c, v ? (tLr[i][c] / v).toFixed(1) : '', 'lr')), 'wk-b-lr') + lrTail;
@@ -2618,7 +2722,9 @@ function wkRender() {
                 tsBlock += tsRow('TS', taTs[i].map((v, c) => c % 2 ? blk(c) : `<td class="${wkCls(c)}">${wkTs(v)}</td>`), 'wk-b-ts wk-afr') + tsTail;
             }
         });
-        tsBlock += `<tr class="wk-black"><td class="wk-name">Daily Total</td>${tsColT.map(v => `<td>${Math.round(v * 10) / 10}</td>`).join('')}<td>${tsAll.toFixed(1)}</td><td class="adm-only"></td><td class="adm-only">${Math.round(tsAllAmt)}</td></tr>`;
+        tsBlock += `<tr class="wk-black"><td class="wk-name">Total</td>${tsColT.map(v => `<td>${Math.round(v * 10) / 10}</td>`).join('')}<td>${tsAll.toFixed(1)}</td><td class="adm-only"></td><td class="adm-only">${Math.round(tsAllAmt)}</td></tr>`;
+        const volCol = colT.map((v, c) => v + tsColT[c]);
+        tsBlock += `<tr class="wk-sumr"><td class="wk-name">Total Volume</td>${pairTot(volCol)}<td class="wk-tot">${(all + tsAll).toFixed(1)}</td><td class="adm-only"></td><td class="adm-only"></td></tr>`;
     }
     // ----- sales block (admin) -----
     // Purchase side for the summary rows = normal customers + TS customers
@@ -2627,23 +2733,26 @@ function wkRender() {
     let sale = '', saleAll = 0, salePay = 0;
     const gT = new Array(14).fill(0);
     if (blocks.length) {
-        sale += `<tr class="wk-gap wk-gap-s adm-only"><td colspan="18"></td></tr><tr class="wk-sec wk-sec-sale adm-only"><td colspan="18">🚚 Sale to buyers · Fat / LR / TS</td></tr>`;
-        blocks.forEach(b => {
+        sale += `<tr class="wk-gap wk-gap-s adm-only"><td colspan="18"></td></tr><tr class="wk-sec wk-sec-sale adm-only"><td colspan="18">🚚 Sell Milk · Fat / LR / TS</td></tr>`;
+        blocks.forEach((b, bi) => {
             const tot = b.l.reduce((x, y) => x + y, 0), ts = b.t.reduce((x, y) => x + y, 0);
             saleAll += tot; salePay += b.pay; b.l.forEach((v, c) => gT[c] += v);
             const row = (label, f, cls, kind) => `<tr class="adm-only wk-sl ${cls}"><td class="wk-name">${label}</td>${b.l.map((v, c) => cellTd(b.id, c, f(c, v), kind)).join('')}`;
-            sale += row(esc(b.name), (c, v) => wkNum(v), 'wk-b-name', 'slit') + `<td class="wk-tot">${tot.toFixed(1)}</td><td class="wk-rate"></td><td class="wk-amt"></td></tr>`;
+            sale += row(sn(bi + 1) + esc(b.name), (c, v) => wkNum(v), 'wk-b-name', 'slit') + `<td class="wk-tot">${tot.toFixed(1)}</td><td class="wk-rate"></td><td class="wk-amt"></td></tr>`;
             sale += row('Fat', (c, v) => v ? (b.f[c] / v).toFixed(1) : '', 'wk-b-fat', 'sfat') + '<td class="wk-tot"></td><td></td><td></td></tr>';
             sale += row('LR', (c, v) => v ? (b.r[c] / v).toFixed(1) : '', 'wk-b-lr', 'slr') + '<td class="wk-tot wk-lbl">Total TS</td><td class="wk-lbl">Rate / TS</td><td class="wk-lbl">Payment</td></tr>';
             sale += row('TS', (c, v) => wkTs(b.t[c]), 'wk-b-ts', 'x') + `<td class="wk-tot">${wkTs(ts) || '0.00'}</td>${rateTd('srate', b.id, b.rate)}<td class="wk-amt">${Math.round(b.pay)}</td></tr>`;
         });
         const pl = salePay - pAmt, f1 = v => (Math.round(v * 100) / 100).toFixed(2);
         const diff = gT.map((v, c) => v - pColT[c]);
-        const lg = v => `<td class="${v > 0.005 ? 'gain' : v < -0.005 ? 'loss' : ''}">${f1(v)}</td>`;
+        const lg = (v, span) => `<td${span ? ` colspan="${span}"` : ''} class="${v > 0.005 ? 'gain' : v < -0.005 ? 'loss' : ''}">${f1(v)}</td>`;
+        // Dispatch, G. Total Daily and Loss/Gain are merged in pairs: an evening + the next morning (Mon Eve + Tue Morn, Tue Eve + Wed Morn, ...)
+        const pairSum = arr => { let h = ''; for (let c = 0; c < 14; c += 2) h += `<td colspan="2">${f1(arr[c] + arr[c + 1])}</td>`; return h; };
+        let lgCells = ''; for (let c = 0; c < 14; c += 2) lgCells += lg(diff[c] + diff[c + 1], 2);
         sale += `<tr class="wk-gap adm-only"><td colspan="18"></td></tr>`;
-        sale += `<tr class="wk-sumr adm-only"><td class="wk-name">V-Dispatched</td>${gT.map(v => `<td>${f1(v)}</td>`).join('')}<td class="wk-tot">${f1(saleAll)}</td><td></td><td>${Math.round(salePay)}</td></tr>`;
-        sale += `<tr class="wk-sumr adm-only"><td class="wk-name">G. Total Daily</td>${pColT.map(v => `<td>${f1(v)}</td>`).join('')}<td class="wk-tot">${f1(pAll)}</td><td></td><td>${Math.round(pAmt)}</td></tr>`;
-        sale += `<tr class="wk-sumr wk-lg adm-only"><td class="wk-name">V-Loss/Gain</td>${diff.map(lg).join('')}${lg(saleAll - pAll).replace('<td', '<td data-t="1"')}<td></td><td class="${pl >= 0 ? 'gain' : 'loss'}">${Math.round(pl)}</td></tr>`;
+        sale += `<tr class="wk-sumr adm-only"><td class="wk-name">V-Dispatched</td>${pairSum(gT)}<td class="wk-tot">${f1(saleAll)}</td><td></td><td>${Math.round(salePay)}</td></tr>`;
+        sale += `<tr class="wk-sumr adm-only"><td class="wk-name">G. Total Daily</td>${pairSum(pColT)}<td class="wk-tot">${f1(pAll)}</td><td></td><td>${Math.round(pAmt)}</td></tr>`;
+        sale += `<tr class="wk-sumr wk-lg adm-only"><td class="wk-name">V-Loss/Gain</td>${lgCells}${lg(saleAll - pAll).replace('<td', '<td data-t="1"')}<td></td><td class="${pl >= 0 ? 'gain' : 'loss'}">${Math.round(pl)}</td></tr>`;
         sale += `<tr class="wk-pl adm-only ${pl >= 0 ? 'gain' : 'loss'}"><td colspan="18">${pl >= 0 ? '📈 Weekly Profit' : '📉 Weekly Loss'} (Sale − Purchase): <b>${money(Math.abs(pl))}</b></td></tr>`;
     }
     // ----- employee deliveries (admin) -----
@@ -2915,8 +3024,32 @@ function wkOpenCellEdit(td) {
     if (inp) { inp.focus(); inp.select(); }
 }
 
+
+// ----- Line colour for customers in the Weekly Sheet -----
+let wkMarkWeek = '';
+function wkMarkSet(id, code) {
+    db.wkMarks = db.wkMarks || {};
+    const wkm = (db.wkMarks[wkMarkWeek] = db.wkMarks[wkMarkWeek] || {});
+    if (code) wkm[id] = code; else delete wkm[id];
+    if (!Object.keys(wkm).length) delete db.wkMarks[wkMarkWeek];
+    save(); closeModal(); wkRender();
+}
+function wkMarkClick(id) {
+    if (isEmp()) return;
+    if (((db.wkMarks || {})[wkMarkWeek] || {})[id]) { wkMarkSet(id, ''); return; }   // already coloured: back to white
+    const p = db.sellers.find(x => x.id === id);
+    openModal('🎨 Mark line' + (p ? ' · ' + esc(p.name) : ''), `
+        <p class="note">Choose a colour for this line. Tap the customer's name again to remove it.</p>
+        <div class="mk-pick">
+            <button type="button" class="mk-btn mk-y" onclick="wkMarkSet('${id}','y')">Yellow</button>
+            <button type="button" class="mk-btn mk-p" onclick="wkMarkSet('${id}','p')">Pink</button>
+        </div>`);
+}
+
 // Delegated: one listener for the whole sheet
 document.addEventListener('click', ev => {
+    const nm = ev.target.closest && ev.target.closest('#weekPage td[data-mk]');
+    if (nm) { if (wkOpenCell) wkCloseCell(true); wkMarkClick(nm.dataset.mk); return; }
     const td = ev.target.closest && ev.target.closest('#weekPage td[data-wkp]');
     if (td) {
         if (ev.target.tagName === 'INPUT') return;          // already typing in this cell
@@ -2971,4 +3104,210 @@ document.addEventListener('focusout', ev => {
     $('#wkCsv').onclick = wkCsv;
     const baseRender = render;
     render = function () { baseRender(); wkRender(); };
+})();
+
+/* ================= Employee Report (admin) =================
+   Daily / Weekly report of the milk every employee collected from customers and brought in (trips).
+   Tap an employee's name to open his own sheet: which customers' milk he collected and which he did not. */
+const er = { mode: 'week', offset: 0, dayOffset: 0, emp: null };
+const erRowOrder = (a, b) => (Number(a.excelRow) || 1e9) - (Number(b.excelRow) || 1e9) || String(a.name).localeCompare(String(b.name));
+const erStaff = () => (db.employees || []).filter(e => e.username && !e.counter).sort((a, b) => String(a.name).localeCompare(String(b.name)));
+const erStart = () => addDays(parse(weekStart(todayStr(), nowShift())), er.offset * 7);
+const erDayStr = () => fmt(addDays(parse(todayStr()), er.dayOffset));
+// shifts in which this employee is expected to collect from this customer (afternoon milk is shown with the evening)
+const erExpect = (s, emp) => {
+    const sh = SHIFT_OPTIONS[s.shift] || SHIFT_OPTIONS.both, es = SHIFT_SETS[emp.shift] || SHIFT_SETS.both;
+    const ok = sh.filter(x => es.includes(x));
+    return { morning: ok.includes('morning'), evening: ok.includes('evening') || ok.includes('afternoon') };
+};
+const erShiftOf = e => (e.shift === 'morning' ? 'morning' : 'evening');
+const erPast = (d, sh) => d < todayStr() || (d === todayStr() && sh === 'morning' && nowShift() === 'evening');
+const erCls = v => (v > 0.005 ? 'er-gain' : v < -0.005 ? 'er-loss' : '');
+const erSigned = v => (Math.abs(v) < 0.005 ? '0' : (v > 0 ? '+' : '−') + wkNum(Math.abs(v)));
+
+// everything about one employee for the selected week
+function erWeek(emp) {
+    const start = erStart(), me = emp.username;
+    const colDate = c => fmt(addDays(start, Math.floor((c + 1) / 2))), colShift = c => (c % 2 === 0 ? 'evening' : 'morning');
+    const lo = colDate(0), hi = colDate(13);
+    const wb = db.entries.filter(e => e.type === 'buy' && e.date >= lo && e.date <= hi && (e.shift === 'morning' || e.shift === 'evening' || e.shift === 'afternoon'));
+    const colOf = (date, sh) => { const d = Math.round((parse(date) - start) / 86400000), c = sh === 'morning' ? 2 * d - 1 : 2 * d; return c < 0 || c > 13 ? -1 : c; };
+    const ids = new Set((emp.customers || []));
+    wb.forEach(e => { if (e.by === me) ids.add(e.personId); });
+    const custs = [...ids].map(id => db.sellers.find(s => s.id === id)).filter(Boolean).sort(erRowOrder);
+    let missed = 0;
+    const rows = custs.map(s => {
+        const exp = erExpect(s, emp);
+        const cells = [];
+        for (let c = 0; c < 14; c++) {
+            const d = colDate(c), sh = colShift(c);
+            const m = wb.filter(e => e.personId === s.id && e.date === d && erShiftOf(e) === sh);
+            const mine = sum(m.filter(e => e.by === me), e => e.litres), other = sum(m.filter(e => e.by !== me), e => e.litres);
+            const miss = !mine && !other && exp[sh] && erPast(d, sh);
+            if (miss) missed++;
+            cells.push({ mine, other, miss });
+        }
+        return { s, cells };
+    });
+    const ccol = new Array(14).fill(0);
+    wb.forEach(e => { if (e.by === me) { const c = colOf(e.date, erShiftOf(e)); if (c >= 0) ccol[c] += Number(e.litres) || 0; } });
+    const trips = new Map(), dcol = new Array(14).fill(0);
+    dropStore().filter(d => d.emp === me).forEach(d => {
+        const c = colOf(d.date, d.shift === 'morning' ? 'morning' : 'evening'); if (c < 0) return;
+        if (!trips.has(d.trip)) trips.set(d.trip, new Array(14).fill(0));
+        trips.get(d.trip)[c] += Number(d.litres) || 0; dcol[c] += Number(d.litres) || 0;
+    });
+    const coll = ccol.reduce((a, b) => a + b, 0), deliv = dcol.reduce((a, b) => a + b, 0);
+    const served = rows.filter(r => r.cells.some(x => x.mine > 0)).length;
+    return { emp, start, rows, ccol, dcol, trips, coll, deliv, served, assigned: (emp.customers || []).length, missed };
+}
+
+// the same for one day
+function erDay(emp) {
+    const date = erDayStr(), me = emp.username;
+    const day = db.entries.filter(e => e.type === 'buy' && e.date === date && (e.shift === 'morning' || e.shift === 'evening' || e.shift === 'afternoon'));
+    const ids = new Set(emp.customers || []);
+    day.forEach(e => { if (e.by === me) ids.add(e.personId); });
+    const custs = [...ids].map(id => db.sellers.find(s => s.id === id)).filter(Boolean).sort(erRowOrder);
+    let missed = 0;
+    const rows = custs.map(s => {
+        const exp = erExpect(s, emp), one = {};
+        ['morning', 'evening'].forEach(sh => {
+            const m = day.filter(e => e.personId === s.id && erShiftOf(e) === sh);
+            const mine = sum(m.filter(e => e.by === me), e => e.litres), other = sum(m.filter(e => e.by !== me), e => e.litres);
+            const miss = !mine && !other && exp[sh] && erPast(date, sh);
+            if (miss) missed++;
+            one[sh] = { mine, other, miss, due: exp[sh] };
+        });
+        return { s, one };
+    });
+    const trips = dropStore().filter(d => d.emp === me && d.date === date).sort((a, b) => (a.shift === b.shift ? a.trip - b.trip : a.shift === 'morning' ? -1 : 1));
+    const coll = sum(day.filter(e => e.by === me), e => e.litres), deliv = sum(trips, d => d.litres);
+    const served = rows.filter(r => r.one.morning.mine > 0 || r.one.evening.mine > 0).length;
+    return { emp, date, rows, trips, coll, deliv, served, assigned: (emp.customers || []).length, missed };
+}
+
+function erRender() {
+    const pg = $('#empRepPage'); if (!pg || pg.hidden) return;
+    const week = er.mode === 'week';
+    pg.querySelectorAll('[data-ermode]').forEach(b => b.classList.toggle('on', b.dataset.ermode === er.mode));
+    $('#erPrev').textContent = week ? '← Previous Week' : '← Previous Day';
+    $('#erCur').textContent = week ? 'Current Week' : 'Today';
+    $('#erNext').textContent = week ? 'Next Week →' : 'Next Day →';
+    if (week) { const s = erStart(); $('#erLabel').textContent = `Monday evening – Monday morning · ${longDate(s)} – ${longDate(addDays(s, 7))}`; }
+    else $('#erLabel').textContent = longDate(parse(erDayStr()));
+    const staff = erStaff();
+    const emp = er.emp && staff.find(e => e.username === er.emp);
+    if (!emp) { er.emp = null; $('#erBody').innerHTML = erList(staff, week); return; }
+    $('#erBody').innerHTML = week ? erWeekHtml(emp) : erDayHtml(emp);
+}
+
+function erList(staff, week) {
+    if (!staff.length) return '<p class="note" style="padding:14px">Please add an employee first.</p>';
+    let tc = 0, td = 0;
+    const rows = staff.map(e => {
+        const d = week ? erWeek(e) : erDay(e), diff = d.deliv - d.coll;
+        tc += d.coll; td += d.deliv;
+        return `<tr><td class="er-name" data-eremp="${esc(e.username)}">${esc(e.name)}</td><td>${d.served} / ${d.assigned}</td><td>${lit(d.coll)}</td><td>${lit(d.deliv)}</td><td class="${erCls(diff)}">${erSigned(diff)}</td></tr>`;
+    }).join('');
+    const df = td - tc;
+    return `<div class="table-wrap"><table class="er-tbl">
+        <thead><tr><th>Employee</th><th>Customers served</th><th>Collected</th><th>Delivered</th><th>Difference</th></tr></thead>
+        <tbody>${rows}</tbody>
+        <tfoot><tr><th>Total</th><th></th><th>${lit(tc)}</th><th>${lit(td)}</th><th class="${erCls(df)}">${erSigned(df)}</th></tr></tfoot></table></div>
+        <p class="ds-note">Collected = milk entered from customers. Delivered = trips brought in. Tap an employee's name to see his sheet.</p>`;
+}
+
+function erSummary(d) {
+    const diff = d.deliv - d.coll;
+    return `<section class="wk-sum"><div><small>Collected</small><b>${lit(d.coll)}</b></div><div><small>Delivered</small><b>${lit(d.deliv)}</b></div><div><small>Difference</small><b class="${erCls(diff)}">${erSigned(diff)}</b></div></section>
+        <p class="ds-note">${d.served} of ${d.assigned} customers served${d.missed ? ` · <b class="er-loss">${d.missed} not collected</b>` : ' · nothing missed'}</p>`;
+}
+
+function erWeekHtml(emp) {
+    const d = erWeek(emp), start = d.start;
+    const dayCell = (i, span) => `<th colspan="${span}" class="wk-day">${WK_DAYS[i % 7]}<small>${addDays(start, i).getDate()}/${addDays(start, i).getMonth() + 1}</small></th>`;
+    let h1 = '<tr><th rowspan="2" class="wk-name">Customer</th>' + dayCell(0, 1);
+    for (let i = 1; i <= 6; i++) h1 += dayCell(i, 2);
+    h1 += dayCell(7, 1) + '<th rowspan="2" class="wk-tot">Total</th></tr>';
+    let h2 = '<tr><th class="wk-sub">Eve</th>';
+    for (let i = 1; i <= 6; i++) h2 += '<th class="wk-sub">Morn</th><th class="wk-sub">Eve</th>';
+    h2 += '<th class="wk-sub">Morn</th></tr>';
+    const cell = (x, c) => x.miss ? `<td class="${wkCls(c)} er-miss" title="Not collected">✗</td>`
+        : x.mine ? `<td class="${wkCls(c)}">${wkNum(x.mine)}</td>`
+        : x.other ? `<td class="${wkCls(c)} er-oth" title="Entered by someone else">${wkNum(x.other)}</td>` : `<td class="${wkCls(c)}"></td>`;
+    let body = d.rows.map((r, i) => {
+        const t = r.cells.reduce((a, x) => a + x.mine, 0);
+        return `<tr><td class="wk-name"><span class="wk-sn">${i + 1}</span>${esc(r.s.name)}</td>${r.cells.map(cell).join('')}<td class="wk-tot">${t ? t.toFixed(1) : '0.0'}</td></tr>`;
+    }).join('') || '<tr><td colspan="16" style="padding:18px;text-align:center">No customers assigned to this employee</td></tr>';
+    const black = (label, arr, total) => `<tr class="wk-black"><td class="wk-name">${label}</td>${arr.map(v => `<td>${v ? Math.round(v * 10) / 10 : '0'}</td>`).join('')}<td>${total.toFixed(1)}</td></tr>`;
+    body += black('Collected', d.ccol, d.coll);
+    const maxT = d.trips.size ? Math.max(...d.trips.keys()) : 0;
+    for (let t = 1; t <= maxT; t++) {
+        const row = d.trips.get(t) || new Array(14).fill(0);
+        body += `<tr><td class="wk-name">Trip ${t}</td>${row.map((v, c) => `<td class="${wkCls(c)}">${wkNum(v)}</td>`).join('')}<td class="wk-tot">${wkNum(row.reduce((a, b) => a + b, 0))}</td></tr>`;
+    }
+    body += black('Delivered', d.dcol, d.deliv);
+    const diffs = d.dcol.map((v, c) => v - d.ccol[c]);
+    body += `<tr class="wk-sumr"><td class="wk-name">Difference</td>${diffs.map(v => `<td class="${erCls(v)}">${Math.abs(v) < 0.005 ? '' : erSigned(v)}</td>`).join('')}<td class="wk-tot ${erCls(d.deliv - d.coll)}">${erSigned(d.deliv - d.coll)}</td></tr>`;
+    return `<div class="er-head"><button type="button" class="pill" data-erback="1">← All employees</button><h3>${esc(emp.name)}</h3></div>
+        ${erSummary(d)}
+        <div class="wk-wrap"><table class="wk-table"><thead>${h1}${h2}</thead><tbody>${body}</tbody></table></div>
+        <p class="ds-note">✗ = customer's milk not collected in that shift · grey = entered by someone else · Difference = Delivered − Collected.</p>`;
+}
+
+function erDayHtml(emp) {
+    const d = erDay(emp);
+    const cell = x => x.miss ? '<td class="er-missd">✗ Not collected</td>' : x.mine ? `<td><b>${lit(x.mine)}</b></td>` : x.other ? `<td class="er-othd">${lit(x.other)}</td>` : `<td>${x.due ? '' : '–'}</td>`;
+    const status = r => {
+        const m = r.one.morning, e = r.one.evening;
+        if (m.miss || e.miss) return '<span class="er-loss">✗ Missing</span>';
+        if (m.mine || e.mine) return '<span class="er-gain">✓ Collected</span>';
+        return (m.due || e.due) ? '<span class="note">Pending</span>' : '–';
+    };
+    const rows = d.rows.map(r => `<tr><td>${esc(r.s.name)}</td>${cell(r.one.morning)}${cell(r.one.evening)}<td>${status(r)}</td></tr>`).join('') || '<tr><td colspan="4" style="text-align:center;padding:16px">No customers assigned to this employee</td></tr>';
+    const trips = d.trips.map(t => `<tr><td>${t.shift === 'morning' ? '🌅 Morning' : '🌇 Evening'}</td><td>Trip ${t.trip}</td><td><b>${lit(t.litres)}</b></td><td>${esc(t.time || '')}</td></tr>`).join('');
+    return `<div class="er-head"><button type="button" class="pill" data-erback="1">← All employees</button><h3>${esc(emp.name)}</h3></div>
+        ${erSummary(d)}
+        <h4 class="list-title">Customers</h4>
+        <div class="table-wrap"><table class="er-tbl"><thead><tr><th>Customer</th><th>Morning</th><th>Evening</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></div>
+        <h4 class="list-title">Trips brought in</h4>
+        <div class="table-wrap"><table class="er-tbl"><thead><tr><th>Shift</th><th>Trip</th><th>Litres</th><th>Time</th></tr></thead><tbody>${trips || '<tr><td colspan="4" style="text-align:center;padding:14px">No trips recorded</td></tr>'}</tbody></table></div>`;
+}
+
+function openEmpReport() {
+    closeAll(); closeModal();
+    if (isEmp()) { toast('This option is available to the Admin only'); return; }
+    er.emp = null; showPage('empRepPage'); erRender(); window.scrollTo(0, 0);
+}
+actions.empReport = openEmpReport;
+
+(function () {
+    const pg = document.createElement('main');
+    pg.className = 'container week-page emp-rep'; pg.id = 'empRepPage'; pg.hidden = true;
+    pg.innerHTML = `
+        <div class="welcome"><div><h1>Employee Report</h1><p>Milk collected from customers and brought in by each employee</p></div></div>
+        <div class="view-toggle"><button type="button" data-ermode="day">📆 Daily</button><button type="button" data-ermode="week">📅 Weekly</button></div>
+        <div class="nav-row">
+            <button class="pill" id="erPrev">← Previous</button>
+            <button class="pill" id="erCur">Current</button>
+            <button class="pill" id="erNext">Next →</button>
+            <button class="pill" id="erBack">🏠 Dashboard</button>
+        </div>
+        <p class="range-label" id="erLabel"></p>
+        <div id="erBody"></div>`;
+    $('#dashPage').insertAdjacentElement('afterend', pg);
+    PAGES.push('empRepPage');
+    pg.querySelectorAll('[data-ermode]').forEach(b => b.addEventListener('click', () => { er.mode = b.dataset.ermode; erRender(); }));
+    $('#erPrev').onclick = () => { if (er.mode === 'week') er.offset--; else er.dayOffset--; erRender(); };
+    $('#erNext').onclick = () => { if (er.mode === 'week') er.offset++; else er.dayOffset++; erRender(); };
+    $('#erCur').onclick = () => { er.offset = 0; er.dayOffset = 0; erRender(); };
+    $('#erBack').onclick = showDashboard;
+    $('#erBody').addEventListener('click', ev => {
+        const n = ev.target.closest && ev.target.closest('[data-eremp]');
+        if (n) { er.emp = n.dataset.eremp; erRender(); window.scrollTo(0, 0); return; }
+        if (ev.target.closest && ev.target.closest('[data-erback]')) { er.emp = null; erRender(); }
+    });
+    const baseRenderEr = render;
+    render = function () { baseRenderEr(); erRender(); };
 })();

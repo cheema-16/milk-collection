@@ -615,18 +615,46 @@ cloud.paint = function () {
     d.dataset.n = n && s.kind !== 'ok' ? (n > 99 ? '99+' : n) : '';
 };
 
+// Plain-English description of a failed upload, so the cause can be fixed
+function failWhat(f) {
+    const e = f.coll === 'entries' ? (db.entries || []).find(x => x.id === f.id) : null;
+    if (!e) return f.coll;
+    const p = (db.sellers || []).concat(db.buyers || []).find(x => x.id === e.personId);
+    return `Entry: ${(p && p.name) || e.sellerName || e.buyerName || 'customer'} · ${e.date} · ${SHIFTS[e.shift] || e.shift} · ${e.litres} L`;
+}
+function failWhy(f) {
+    const e = f.coll === 'entries' ? (db.entries || []).find(x => x.id === f.id) : null;
+    if (/row-level security/i.test(f.error || '') && e && !(db.sellers || []).concat(db.buyers || []).some(x => x.id === e.personId))
+        return 'This customer is not on this phone any more (deleted by Admin or no longer assigned to you). Ask the Admin, or discard this entry.';
+    if (/row-level security/i.test(f.error || '')) return 'Not allowed for this login. Check: (1) the employee shift allows this shift (Afternoon needs "Afternoon" or "All"), (2) the customer is assigned to this employee, (3) the entry date is within the last 3 days.';
+    return f.error || 'Unknown error';
+}
+
 function syncModal() {
     const s = cloud.status(), n = cloud.sync.outbox.length, last = cloud.sync.lastOk ? new Date(cloud.sync.lastOk).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'Never';
     openModal('🔄 Sync Status', `
         <div class="sync-box ${s.kind}"><b>${esc(s.text)}</b>
-            <p>Last fully synced: ${esc(last)}<br>Waiting to upload: ${n}<br>Logged in as: ${esc(cloud.username() || '—')}<br>Route: ${esc(CLOUD.url.replace('https://', ''))}<br>App version: v10 (5 Dec)</p></div>
+            <p>Last fully synced: ${esc(last)}<br>Waiting to upload: ${n}<br>Logged in as: ${esc(cloud.username() || '—')}<br>Route: ${esc(CLOUD.url.replace('https://', ''))}<br>App version: v13 (6 Dec)</p></div>
         ${cloud.noDeliveries ? '<p class="note">Trips are not saved online yet: run 006_deliveries.sql in the Supabase SQL Editor.</p>' : ''}
-        ${cloud.sync.failed.length ? `<div class="sync-fail"><b>Could not upload</b>${cloud.sync.failed.slice(0, 8).map(f => `<p>${esc(f.coll)}: ${esc(f.error)}</p>`).join('')}
-            <button class="btn" onclick="cloud.retryFailed()">Retry</button></div>` : ''}
+        ${cloud.sync.failed.length ? `<div class="sync-fail"><b>Could not upload</b>${cloud.sync.failed.slice(0, 8).map(f => `<p>${esc(failWhat(f))}<br><small>${esc(failWhy(f))}</small></p>`).join('')}
+            <button class="btn" onclick="cloud.retryFailed()">Retry</button>
+            <button class="btn red" onclick="cloud.discardFailed()">Discard these entries</button></div>` : ''}
         ${cloud.error ? `<p class="note">Last error: ${esc(cloud.error)}</p>` : ''}
         <button class="btn" onclick="cloud.syncNow()">🔄 Sync now</button>`);
 }
 cloud.syncNow = async function () { await cloud.flush(); await cloud.pull(); if (!$('#modal').hidden) syncModal(); toast(cloud.status().text); };
+// Remove entries that the server will never accept (e.g. their customer was deleted)
+cloud.discardFailed = async function () {
+    const n = cloud.sync.failed.length;
+    if (!await cloud.ask({ title: 'Discard entries?', text: `${n} entr${n === 1 ? 'y' : 'ies'} that could not be uploaded will be removed from this phone. This cannot be undone.`, ok: 'Discard', cancel: 'Keep' })) return;
+    cloud.sync.failed.forEach(f => {
+        if (db[f.coll]) db[f.coll] = db[f.coll].filter(x => x.id !== f.id);
+        cloud.sync.outbox = cloud.sync.outbox.filter(o => !(o.coll === f.coll && o.id === f.id));
+    });
+    cloud.sync.failed = []; persistSync(); persistDb();
+    if (typeof render === 'function') render();
+    cloud.queueDiff(); toast('Discarded'); if (!$('#modal').hidden) syncModal();
+};
 cloud.retryFailed = function () { cloud.sync.failed = []; cloud.queueDiff(); persistSync(); cloud.syncNow(); };
 
 /* ----- Background loop ----- */

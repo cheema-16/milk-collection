@@ -522,7 +522,7 @@ cloud.emp = {
         } else throw new Error(r.error);
         if (!id) throw new Error('Could not create the login. Check that "Confirm email" is off in Supabase.');
         const code = nextEmpId();
-        let p = await api('POST', '/rest/v1/profiles', { id, role: 'employee', name, emp_code: code, username, phone, shift, joined, status, counter: !!counter }, MIN);
+        let p = await api('POST', '/rest/v1/profiles', Object.assign({ id, role: 'employee', name, emp_code: code, username, phone, shift, joined, status }, counter ? { counter: true } : {}), MIN);
         if (!p.ok) throw new Error(p.error);
         if (customers.length) {
             p = await api('POST', '/rest/v1/employee_customers', customers.map(s => ({ employee_id: id, seller_id: s })), MIN);
@@ -531,8 +531,14 @@ cloud.emp = {
         await cloud.pull();
     },
     async update(id, { name, phone, shift, joined, status, customers, password, counter }) {
-        let r = await api('PATCH', `/rest/v1/profiles?id=eq.${id}`, { name, phone, shift, joined, status, counter: !!counter }, MIN);
+        // "counter" is only sent when it changed, so a normal edit never depends on the 007 SQL being installed
+        const old = (db.employees || []).find(e => e.id === id), wasCounter = !!(old && old.counter);
+        let r = await api('PATCH', `/rest/v1/profiles?id=eq.${id}`, { name, phone, shift, joined, status }, MIN);
         if (!r.ok) throw new Error(r.error);
+        if (!!counter !== wasCounter) {
+            r = await api('PATCH', `/rest/v1/profiles?id=eq.${id}`, { counter: !!counter }, MIN);
+            if (!r.ok) throw new Error(/counter/i.test(r.error || '') ? 'Counter accounts need 007_counter.sql to be run in Supabase first' : r.error);
+        }
         r = await api('DELETE', `/rest/v1/employee_customers?employee_id=eq.${id}`, undefined, MIN);
         if (!r.ok) throw new Error(r.error);
         if (customers.length) {
@@ -634,7 +640,7 @@ function syncModal() {
     const s = cloud.status(), n = cloud.sync.outbox.length, last = cloud.sync.lastOk ? new Date(cloud.sync.lastOk).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'Never';
     openModal('🔄 Sync Status', `
         <div class="sync-box ${s.kind}"><b>${esc(s.text)}</b>
-            <p>Last fully synced: ${esc(last)}<br>Waiting to upload: ${n}<br>Logged in as: ${esc(cloud.username() || '—')}<br>Route: ${esc(CLOUD.url.replace('https://', ''))}<br>App version: v13 (6 Dec)</p></div>
+            <p>Last fully synced: ${esc(last)}<br>Waiting to upload: ${n}<br>Logged in as: ${esc(cloud.username() || '—')}<br>Route: ${esc(CLOUD.url.replace('https://', ''))}<br>App version: v40 (8 Dec)</p></div>
         ${cloud.noDeliveries ? '<p class="note">Trips are not saved online yet: run 006_deliveries.sql in the Supabase SQL Editor.</p>' : ''}
         ${cloud.sync.failed.length ? `<div class="sync-fail"><b>Could not upload</b>${cloud.sync.failed.slice(0, 8).map(f => `<p>${esc(failWhat(f))}<br><small>${esc(failWhy(f))}</small></p>`).join('')}
             <button class="btn" onclick="cloud.retryFailed()">Retry</button>

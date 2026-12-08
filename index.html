@@ -24,7 +24,7 @@
             <small>Dairy Management System</small>
         </div>
         <button class="sync-dot off" id="syncDot" onclick="syncModal()" aria-label="Sync status"></button>
-        <button class="logout-btn" onclick="logout()">Logout ↗</button>
+        <button class="logout-btn" onclick="logout()">Logout</button>
     </header>
 
     <div id="backdrop" class="backdrop" onclick="closeAll()"></div>
@@ -403,6 +403,11 @@
         <form id="tsForm" class="sm-card" novalidate>
 
             <h4 class="sm-legend">Milk Details</h4>
+            <div class="sm-field">
+                <label for="tsVol">Volume (litres)</label>
+                <input id="tsVol" type="number" step="any" min="0" inputmode="decimal" placeholder="0.0"
+                    autocomplete="off">
+            </div>
             <div class="sm-grid sm-grid2">
                 <div class="sm-field">
                     <label for="tsFat">Fat</label>
@@ -426,6 +431,10 @@
                     <label for="tsTs">TS per litre</label>
                     <input id="tsTs" type="text" readonly placeholder="—">
                 </div>
+            </div>
+            <div class="sm-field">
+                <label for="tsTotal">Total TS (TS per litre × Volume)</label>
+                <input id="tsTotal" type="text" readonly placeholder="—">
             </div>
 
             <div class="ts-formula">

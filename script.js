@@ -34,12 +34,12 @@ const isCounter = () => isEmp() && !!(session.counter || (curEmp() || {}).counte
 const empShifts = () => { const e = curEmp(); if (isCounter()) return SHIFT_SETS.all; return e ? (SHIFT_SETS[e.shift] || SHIFT_SETS.both) : ['morning', 'evening']; };
 const scopeSellers = () => { const e = curEmp(); return (!isEmp() || isCounter()) ? db.sellers : db.sellers.filter(s => e && (e.customers || []).includes(s.id)); };
 const inScope = pid => !isEmp() || scopeSellers().some(s => s.id === pid);
-// Employees see purchases of their assigned customers (including admin entries) and their own
+// Employees see only their own purchase entries; the Admin and counter accounts see everything
 const scopeEntries = list => {
     if (!isEmp()) return list;
     if (isCounter()) return list.filter(e => e.type === 'buy');
-    const mine = new Set((curEmp() || {}).customers || []);
-    return list.filter(e => e.type === 'buy' && (mine.has(e.personId) || e.by === session.user));
+    // An employee sees only the milk he entered himself (two employees with the same customer never see each other's entries)
+    return list.filter(e => e.type === 'buy' && e.by === session.user);
 };
 const stamp = () => ({ by: session ? session.user : 'admin', byName: session ? session.name : 'Admin' });
 const canEditEntry = e => !isEmp() || (e.by === session.user && e.date === todayStr());
@@ -212,52 +212,36 @@ document.addEventListener('click', ev => {
 /* ---------- Seller / Buyer ---------- */
 function peopleModal(kind) {
     if (kind === 'seller') return sellerModal();
-    const list = kind === 'seller' ? db.sellers : db.buyers;
-    const isS = kind === 'seller';
-    openModal(isS ? '👤 Customers (Farmers)' : '🛒 Sellers', `
+    openModal('🛒 Sellers', `
         <label>Name</label><input id="pName" placeholder="Name">
-        ${isS ? '' : '<label>Row No. <small>(optional, order in the Weekly Sheet)</small></label><input id="pRow" type="number" inputmode="numeric" min="1" max="1000" placeholder="e.g. 1">'}
-        ${isS ? `<div class="row2"><div><label>Advance (Rs)</label><input id="pAdv" type="number" value="0"></div>
-        <div><label>Weekly Deduction (Rs)</label><input id="pWeek" type="number" value="0"></div></div>` : ''}
+        <label>Row No. <small>(optional, position in the list)</small></label><input id="pRow" type="number" inputmode="numeric" min="1" max="1000" placeholder="e.g. 1">
         <button class="btn" onclick="addPerson('${kind}')">➕ Save</button>
-        <div class="table-wrap" style="margin-top:16px"><table>
-        <tr><th>Name</th>${isS ? '<th>Advance</th>' : '<th>Row No.</th>'}<th></th></tr>
-        ${list.slice().sort((a, b) => (Number(a.excelRow) || 1e9) - (Number(b.excelRow) || 1e9)).map(p => `<tr><td>${esc(p.name)}</td>${isS ? `<td>${money(p.advance || 0)}</td>` : `<td><input class="xl-row" type="number" inputmode="numeric" min="1" max="1000" value="${p.excelRow || ''}" aria-label="Row number for ${esc(p.name)}" onchange="setBuyerRow('${p.id}', this)"></td>`}
-        <td><button class="del" onclick="delPerson('${kind}','${p.id}')">✕</button></td></tr>`).join('') || '<tr><td colspan="3">Nothing yet</td></tr>'}
-        </table></div>`);
+        <div id="buyerListBox">${buyerListHtml()}</div>`);
 }
-function buyerRowCheck(raw, selfId) {
+function buyerRowCheck(raw) {
     const t = String(raw).trim();
     if (!t) return { row: null };
     const n = Number(t);
     if (!Number.isInteger(n) || n < 1 || n > 1000) return { error: 'Enter a row number between 1 and 1000' };
-    const other = db.buyers.find(x => x.id !== selfId && Number(x.excelRow) === n);
-    if (other) return { error: `Row ${n} is already used by ${other.name}` };
     return { row: n };
-}
-function setBuyerRow(id, input) {
-    const b = db.buyers.find(x => x.id === id); if (!b) return;
-    const r = buyerRowCheck(input.value, id);
-    if (r.error) { input.value = b.excelRow || ''; return toast(r.error); }
-    if (r.row) b.excelRow = r.row; else delete b.excelRow;
-    save(); render(); toast(r.row ? `Row ${r.row} saved ✔` : 'Row removed');
 }
 function addPerson(kind) {
     const name = $('#pName').value.trim();
     if (!name) return toast('Enter a name');
     const p = { id: uid(), name };
     if (kind === 'buyer') {
-        const r = buyerRowCheck($('#pRow').value, null);
+        const r = buyerRowCheck($('#pRow').value);
         if (r.error) return toast(r.error);
-        if (r.row) p.excelRow = r.row;
+        p.rowWanted = r.row;
     }
     if (kind === 'seller') { p.advance = +$('#pAdv').value || 0; p.weekly = +$('#pWeek').value || 0; db.sellers.push(p); }
-    else db.buyers.push(p);
+    else { const want = p.rowWanted; delete p.rowWanted; db.buyers.push(p); rowInsert('buyer', p, want); }
     save(); render(); peopleModal(kind); toast('Saved ✔');
 }
 function delPerson(kind, id) {
     if (!confirm('Delete this record?')) return;
     if (kind === 'seller') db.sellers = db.sellers.filter(p => p.id !== id); else db.buyers = db.buyers.filter(p => p.id !== id);
+    rowsNormalize();
     save(); render(); peopleModal(kind);
 }
 
@@ -695,42 +679,78 @@ function sellerModal() {
                 <small class="err" id="eType"></small>
             </div>
             <div class="field">
-                <label for="sXlRow">Row No. <small>(optional, order in the Weekly Sheet)</small></label>
+                <label for="sXlRow">Row No. <small>(optional, position in the list)</small></label>
                 <input id="sXlRow" type="number" inputmode="numeric" min="1" max="1000" placeholder="e.g. 30" autocomplete="off" oninput="clearErr('sXlRow')">
                 <small class="err" id="eXlRow"></small>
             </div>
             <button type="submit" class="btn">➕ Add Customer</button>
         </form>
-        <h4 class="list-title">Saved Customers (${db.sellers.length})</h4>
-        <div class="table-wrap"><table>
-            <thead><tr><th></th><th>Name</th><th>Shift</th><th>Type</th><th>Row No.</th><th></th></tr></thead><tbody id="sellerSortBody">
-            ${sellersByRow().map(s => `<tr data-sid="${s.id}"><td class="dg-cell"><span class="dg-h" title="Hold and drag to change the order" aria-label="Drag to reorder ${esc(s.name)}" onpointerdown="sellerDragStart(event)">☰</span></td><td>${esc(s.name)}</td><td>${esc(SHIFTS[s.shift] || '-')}</td>
-            <td><button type="button" class="badge ${s.type === 'ts' ? 'sell' : 'buy'}" style="border:0;cursor:pointer" title="Click to change the payment type" onclick="setSellerType('${s.id}','${s.type === 'ts' ? 'normal' : 'ts'}')">${s.type === 'ts' ? 'TS' : 'Normal'}</button></td>
-            <td><input class="xl-row" type="number" inputmode="numeric" min="1" max="1000" value="${s.excelRow || ''}" aria-label="Row number for ${esc(s.name)}" onchange="setExcelRow('${s.id}', this)"></td>
-            <td><button class="del" onclick="delPerson('seller','${s.id}')">✕</button></td></tr>`).join('') || '<tr><td colspan="6">No customers yet</td></tr>'}
-        </tbody></table></div>`);
+        <div id="sellerListBox">${sellerListHtml()}</div>`);
 }
 
-// Row number of a seller: decides the order in the Weekly Sheet
-function xlRowCheck(raw, selfId) {
+// Row numbers decide the order of customers (Normal and TS lists) and sellers in the Weekly Sheet.
+// Every list is always numbered 1..n, so a customer's Row No. is simply his position in his list.
+function xlRowCheck(raw) {
     const t = String(raw).trim();
     if (!t) return { row: null };
     const n = Number(t);
     if (!Number.isInteger(n) || n < 1 || n > 1000) return { error: 'Enter a row number between 1 and 1000' };
-    const other = db.sellers.find(x => x.id !== selfId && Number(x.excelRow) === n);
-    if (other) return { error: `Row ${n} is already used by ${other.name}` };
     return { row: n };
 }
-function setExcelRow(id, input) {
-    const s = db.sellers.find(x => x.id === id); if (!s) return;
-    const r = xlRowCheck(input.value, id);
-    if (r.error) { input.value = s.excelRow || ''; return toast(r.error); }
-    if (r.row) s.excelRow = r.row; else delete s.excelRow;
-    save(); toast(r.row ? `Row ${r.row} saved ✔` : 'Row removed');
+const rowOrder = (a, b) => (Number(a.excelRow) || 1e9) - (Number(b.excelRow) || 1e9);
+const rowGroup = grp => (grp === 'buyer' ? db.buyers.slice() : db.sellers.filter(x => (x.type === 'ts') === (grp === 'ts'))).sort(rowOrder);
+function rowsNormalize() {
+    let changed = false;
+    ['normal', 'ts', 'buyer'].forEach(g => rowGroup(g).forEach((x, i) => { if (Number(x.excelRow) !== i + 1) { x.excelRow = i + 1; changed = true; } }));
+    if (changed) save();
+}
+// put a new item (already in db) at position `pos` of its list, or at the end
+function rowInsert(grp, item, pos) {
+    const list = rowGroup(grp).filter(x => x !== item);
+    list.splice(pos >= 1 ? Math.min(pos, list.length + 1) - 1 : list.length, 0, item);
+    list.forEach((x, i) => { x.excelRow = i + 1; });
+}
+// typing a number in the Row No. box moves the item to that position; the others shift up or down
+function moveRowTo(grp, id, input) {
+    const list = rowGroup(grp), i = list.findIndex(x => x.id === id); if (i < 0) return;
+    const n = parseInt(input.value, 10);
+    if (!(n >= 1)) { input.value = i + 1; return toast('Enter a row number between 1 and ' + list.length); }
+    const to = Math.min(n, list.length);
+    if (to === i + 1) { input.value = i + 1; return; }
+    const [it] = list.splice(i, 1); list.splice(to - 1, 0, it);
+    list.forEach((x, k) => { x.excelRow = k + 1; });
+    save(); refreshRowLists(); toast(`Moved to row ${to} ✔`);
+}
+function refreshRowLists() {
+    const sb = $('#sellerListBox'), bb = $('#buyerListBox');
+    if (sb) sb.innerHTML = sellerListHtml();
+    if (bb) bb.innerHTML = buyerListHtml();
+}
+const dragCell = name => `<td class="dg-cell"><span class="dg-h" title="Hold and drag to change the order" aria-label="Drag to reorder ${esc(name)}" onpointerdown="sellerDragStart(event)">☰</span></td>`;
+const rowBox = (grp, p) => `<td><input class="xl-row" type="number" inputmode="numeric" min="1" max="1000" value="${p.excelRow || ''}" aria-label="Row number for ${esc(p.name)}" onchange="moveRowTo('${grp}','${p.id}', this)"></td>`;
+function sellerListHtml() {
+    rowsNormalize();
+    const table = (grp, list, none) => `<div class="table-wrap"><table>
+        <thead><tr><th></th><th>Name</th><th>Shift</th><th>Type</th><th>Row No.</th><th></th></tr></thead><tbody data-grp="${grp}">
+        ${list.map(s => `<tr data-sid="${s.id}">${dragCell(s.name)}<td>${esc(s.name)}</td><td>${esc(SHIFTS[s.shift] || '-')}</td>
+            <td><button type="button" class="badge ${s.type === 'ts' ? 'sell' : 'buy'}" style="border:0;cursor:pointer" title="Click to change the payment type" onclick="setSellerType('${s.id}','${s.type === 'ts' ? 'normal' : 'ts'}')">${s.type === 'ts' ? 'TS' : 'Normal'}</button></td>
+            ${rowBox(grp, s)}
+            <td><button class="del" onclick="delPerson('seller','${s.id}')">✕</button></td></tr>`).join('') || `<tr><td colspan="6">${none}</td></tr>`}
+        </tbody></table></div>`;
+    const normal = rowGroup('normal'), ts = rowGroup('ts');
+    return `<h4 class="list-title">Saved Customers (${db.sellers.length})</h4>
+        <h5 class="list-sub">Normal Customers (${normal.length})</h5>${table('normal', normal, 'No customers yet')}
+        <h5 class="list-sub">TS Customers (${ts.length})</h5>${table('ts', ts, 'No TS customers')}`;
+}
+function buyerListHtml() {
+    rowsNormalize();
+    const list = rowGroup('buyer');
+    return `<h4 class="list-title">Saved Sellers (${list.length})</h4><div class="table-wrap"><table>
+        <thead><tr><th></th><th>Name</th><th>Row No.</th><th></th></tr></thead><tbody data-grp="buyer">
+        ${list.map(p => `<tr data-sid="${p.id}">${dragCell(p.name)}<td>${esc(p.name)}</td>${rowBox('buyer', p)}<td><button class="del" onclick="delPerson('buyer','${p.id}')">✕</button></td></tr>`).join('') || '<tr><td colspan="4">No sellers yet</td></tr>'}
+        </tbody></table></div>`;
 }
 
-// Saved Customers are listed in Weekly Sheet order (Row No.); sellers without a Row No. stay at the end
-const sellersByRow = () => db.sellers.slice().sort((a, b) => (Number(a.excelRow) || 1e9) - (Number(b.excelRow) || 1e9));
 
 // Drag & drop order: hold the ☰ handle, move the seller up or down and release. Row Nos. are updated automatically.
 function sellerDragStart(ev) {
@@ -777,17 +797,16 @@ function sellerDragStart(ev) {
     handle.addEventListener('pointercancel', end);
 }
 
-// Give the sellers their Row Nos. in the new order (the Row Nos. already in use are re-used, so the numbering stays as it was)
+// After a drop: the list is renumbered 1..n in the new order (the others move up or down)
 function sellerApplyOrder(body) {
-    const cur = [...body.querySelectorAll('tr[data-sid]')].map(r => db.sellers.find(s => s.id === r.dataset.sid)).filter(Boolean);
-    const pool = cur.map(s => Number(s.excelRow)).filter(n => n > 0).sort((a, b) => a - b);
-    let next = pool.length ? pool[pool.length - 1] : 0;
-    const nums = cur.map((s, i) => pool[i] || ++next);
-    if (cur.every((s, i) => Number(s.excelRow) === nums[i])) return;
-    cur.forEach((s, i) => { s.excelRow = nums[i]; });
-    save();
-    body.querySelectorAll('tr[data-sid]').forEach(r => { const s = db.sellers.find(x => x.id === r.dataset.sid), inp = r.querySelector('.xl-row'); if (s && inp) inp.value = s.excelRow || ''; });
-    toast('Order saved ✔');
+    const pool = body.dataset.grp === 'buyer' ? db.buyers : db.sellers;
+    let changed = false;
+    [...body.querySelectorAll('tr[data-sid]')].forEach((r, i) => {
+        const x = pool.find(p => p.id === r.dataset.sid), inp = r.querySelector('.xl-row');
+        if (x && Number(x.excelRow) !== i + 1) { x.excelRow = i + 1; changed = true; }
+        if (inp) inp.value = i + 1;
+    });
+    if (changed) { save(); toast('Order saved ✔'); }
 }
 
 // Switch a saved customer between Normal (litres × rate) and TS (Fat + LR, TS × rate)
@@ -801,7 +820,7 @@ function setSellerType(id, type) {
             return toast('This customer cannot be switched to TS because it already has ' + own.length + ' milk ' + (own.length === 1 ? 'entry' : 'entries') + '. Delete those entries first.');
         }
     }
-    s.type = to;
+    s.type = to; delete s.excelRow; rowsNormalize();
     save(); render(); sellerModal();
     toast(`${s.name} is now ${to === 'ts' ? 'TS' : 'Normal'}`);
 }
@@ -829,13 +848,13 @@ function addSeller(ev) {
 
     if (name.length < 2) { setErr('sName', 'Customer name is required'); ok = false; }
     if (!shift) { setErr('sShift', 'Select the milk collection shift'); ok = false; }
-    const xl = xlRowCheck($('#sXlRow').value, null);
+    const xl = xlRowCheck($('#sXlRow').value);
     if (xl.error) { setErr('sXlRow', xl.error); ok = false; }
     if (!ok) return false;
 
     const seller = { id: uid(), name, shift, type, advance: 0 };
-    if (xl.row) seller.excelRow = xl.row;
     db.sellers.push(seller);
+    rowInsert(type, seller, xl.row);
     save(); render(); sellerModal(); toast('Customer added ✔');
     return false;
 }
@@ -851,8 +870,13 @@ const SHIFT_OPTIONS = {
 const SHIFT_NAMES = { morning: 'Morning', afternoon: 'Afternoon', evening: 'Evening' };
 
 // Sellers the current user may collect from (employees: assigned customers matching their shift)
-const buySellers = () => scopeSellers().filter(s => !isEmp() || (SHIFT_OPTIONS[s.shift] || SHIFT_OPTIONS.both).some(k => empShifts().includes(k)));
-const buyShiftList = s => (SHIFT_OPTIONS[SHIFT_OPTIONS[s.shift] ? s.shift : 'both']).filter(k => !isEmp() || empShifts().includes(k));
+const buySellers = () => scopeSellers().filter(s => !isEmp() || buyShiftList(s).length);
+// Shifts offered for a customer: the customer's own shifts, plus Afternoon for anyone allowed to collect it
+const buyShiftList = s => {
+    const base = (SHIFT_OPTIONS[SHIFT_OPTIONS[s.shift] ? s.shift : 'both']).filter(k => !isEmp() || empShifts().includes(k));
+    if (!base.includes('afternoon') && (!isEmp() || empShifts().includes('afternoon'))) base.push('afternoon');
+    return base;
+};
 
 function buyMilkModal() {
     if (!buySellers().length) {
@@ -991,7 +1015,7 @@ function saveBuyMilk(ev) {
 }
 
 /* ---------- Manual Entry page (date-wise register) ---------- */
-const manual = { date: todayStr(), week: false, morning: true, evening: true };
+const manual = { date: todayStr(), week: false, morning: true, evening: true, ws: weekStart(todayStr(), nowShift()) };
 const MSH = { morning: '🌅 Morning', evening: '🌇 Evening' };
 
 const activeShifts = () => ['morning', 'evening'].filter(s => manual[s]);
@@ -1001,12 +1025,21 @@ function weekDays(ds) {
     const d = parse(ds), dow = (d.getDay() + 6) % 7, s = addDays(d, -dow);
     return Array.from({ length: 7 }, (_, i) => fmt(addDays(s, i)));
 }
-const manualDays = () => manual.week ? weekDays(manual.date) : [manual.date];
+// The 7-day register follows the Weekly Sheet: Monday evening -> next Monday morning (ws = the Monday the week starts on)
+function manualCols() {
+    const act = activeShifts();
+    if (!manual.week) return act.map(s => ({ d: manual.date, s }));
+    const st = parse(manual.ws), at = i => fmt(addDays(st, i)), cols = [{ d: at(0), s: 'evening' }];
+    for (let i = 1; i < 7; i++) cols.push({ d: at(i), s: 'morning' }, { d: at(i), s: 'evening' });
+    cols.push({ d: at(7), s: 'morning' });
+    return cols.filter(c => act.includes(c.s));
+}
+const manualDays = () => [...new Set(manualCols().map(c => c.d))];
 const shortDate = ds => parse(ds).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
 
 function openManualPage() {
     closeAll(); closeModal();
-    manual.date = todayStr(); manual.week = false;
+    manual.date = todayStr(); manual.week = false; manual.ws = weekStart(todayStr(), nowShift());
     showPage('manualPage');
     renderManual(); window.scrollTo(0, 0);
 }
@@ -1014,9 +1047,17 @@ const PAGES = ['dashPage', 'manualPage', 'sellPage', 'ratePage', 'tsPage', 'payP
 function showPage(id) { PAGES.forEach(p => { $('#' + p).hidden = p !== id; }); }
 function showDashboard() { view = { mode: 'today', offset: 0 }; showPage('dashPage'); render(); }
 
-function manualMove(dir) { manual.date = fmt(addDays(parse(manual.date), manual.week ? dir * 7 : dir)); renderManual(); }
-function manualCurrent() { manual.date = todayStr(); renderManual(); }
-function manualToggleWeek() { manual.week = !manual.week; renderManual(); }
+function manualMove(dir) {
+    if (manual.week) manual.ws = fmt(addDays(parse(manual.ws), dir * 7));
+    else manual.date = fmt(addDays(parse(manual.date), dir));
+    renderManual();
+}
+function manualCurrent() { manual.date = todayStr(); manual.ws = weekStart(todayStr(), nowShift()); renderManual(); }
+function manualToggleWeek() {
+    manual.week = !manual.week;
+    if (manual.week) manual.ws = weekStart(manual.date, manual.date === todayStr() ? nowShift() : 'evening');
+    renderManual();
+}
 function manualShift(s) {
     const other = s === 'morning' ? 'evening' : 'morning';
     if (manual[s] && !manual[other]) return toast('Keep at least one shift selected');
@@ -1024,13 +1065,21 @@ function manualShift(s) {
 }
 
 /* data helpers (uses db.entries, type 'buy') */
-const cellEntries = (pid, d, s) => db.entries.filter(e => e.type === 'buy' && e.personId === pid && e.date === d && e.shift === s);
+// A plain employee sees only the milk he entered himself; the Admin and counter accounts see everyone's
+const visE = e => !isEmp() || isCounter() || e.by === session.user;
+const cellEntries = (pid, d, s) => db.entries.filter(e => e.type === 'buy' && e.personId === pid && e.date === d && e.shift === s && visE(e));
+// Admin / counter: a box that holds milk from more than one entry (e.g. two employees collected from the same customer)
+const multiCell = (pid, d, s) => {
+    if (isEmp() && !isCounter()) return null;
+    const m = cellEntries(pid, d, s);
+    return m.length > 1 ? m.map(e => `${e.byName || e.by || 'Admin'} ${Math.round(e.litres * 100) / 100} L`).join(' + ') : null;
+};
 function cellValue(pid, d, s) {
     const m = cellEntries(pid, d, s);
     return m.length ? String(Math.round(sum(m, e => e.litres) * 100) / 100) : '';
 }
 const colShifts = s => s === 'evening' ? ['evening', 'afternoon'] : [s];
-const sumCell = (d, s, ts) => sum(db.entries.filter(e => e.type === 'buy' && e.date === d && colShifts(s).includes(e.shift) && inScope(e.personId) && isTsSeller(e.personId) === !!ts), e => e.litres);
+const sumCell = (d, s, ts) => sum(db.entries.filter(e => e.type === 'buy' && e.date === d && colShifts(s).includes(e.shift) && inScope(e.personId) && visE(e) && isTsSeller(e.personId) === !!ts), e => e.litres);
 // Employees may edit only today's entries, for their own shift and assigned customers
 const canEditCell = (pid, d, s) => !isEmp() || (d === todayStr() && empShifts().includes(s) && inScope(pid));
 
@@ -1050,8 +1099,23 @@ function saveCell(pid, date, shift, raw, fromSheet) {
     if (p.type === 'ts' && !fromSheet) return;
     if (!canEditCell(pid, date, shift)) return;
     const v = parseFloat(raw);
-    const m = cellEntries(pid, date, shift);
-    if (raw === '' || isNaN(v)) {
+    const all = cellEntries(pid, date, shift), me = session ? session.user : 'admin';
+    const others = all.filter(e => e.by !== me), m = all.filter(e => e.by === me || !others.length);
+    if (others.length) {
+        // Milk from other people (employees) is already in this box: the number typed is the TOTAL, so only my own part changes
+        const total = (raw === '' || isNaN(v)) ? 0 : v, need = Math.round((total - sum(others, e => e.litres)) * 100) / 100;
+        if (need < 0) { toast(`Others already entered ${Math.round(sum(others, e => e.litres) * 100) / 100} L here. The total cannot be lower.`); return; }
+        if (need === 0 || raw === '') { if (m.length) db.entries = db.entries.filter(e => !m.includes(e)); }
+        else if (m.length) { m[0].litres = need; if (p.type === 'ts') wkRecalcTs(m[0]); else m[0].amount = need * (m[0].rate || 0); }
+        else {
+            const now = new Date();
+            db.entries.push({
+                id: uid(), ts: String(now.getTime()), type: 'buy', personId: pid, sellerName: p.name, shift, litres: need,
+                date, time: `${pad(now.getHours())}:${pad(now.getMinutes())}`, createdAt: now.toISOString(),
+                fat: 0, snf: 0, lr: 0, rate: 0, amount: 0, ...stamp()
+            });
+        }
+    } else if (raw === '' || isNaN(v)) {
         if (m.length) db.entries = db.entries.filter(e => !m.includes(e));
     } else if (m.length) {
         m[0].litres = v; m[0].amount = p.type === 'ts' ? 0 : v * (m[0].rate || 0);
@@ -1072,7 +1136,8 @@ function saveCell(pid, date, shift, raw, fromSheet) {
 function cellInput(pid, d, s, kind) {
     kind = kind || 'lit';
     const v = kind === 'lit' ? cellValue(pid, d, s) : (() => { const m = cellEntries(pid, d, s); return m.length ? wkNumOrEmpty(m[0][kind]) : ''; })();
-    return `<input class="mp-in" inputmode="decimal" enterkeyhint="next" autocomplete="off" placeholder="—" value="${v}" ${canEditCell(pid, d, s) ? '' : 'readonly tabindex="-1"'}
+    const mc = kind === 'lit' ? multiCell(pid, d, s) : null;
+    return `<input class="mp-in${mc ? ' mp-multi' : ''}"${mc ? ` title="${esc(mc)}"` : ''} inputmode="decimal" enterkeyhint="next" autocomplete="off" placeholder="—" value="${v}" ${canEditCell(pid, d, s) ? '' : 'readonly tabindex="-1"'}
         data-pid="${pid}" data-date="${d}" data-shift="${s}" data-kind="${kind}" data-col="${s === 'afternoon' ? 'evening' : s}" oninput="onCellInput(this)" onchange="onCellChange(this)" onfocus="this.select()">`;
 }
 // Keyboard "Next / Enter": save this cell and jump to the next customer in the same column
@@ -1101,7 +1166,12 @@ function onCellChange(el) {
 }
 function commitCell(el) {
     const { pid, date, shift, kind } = el.dataset;
-    if (kind === 'fat' || kind === 'lr') {
+    if (kind === 'slit' || kind === 'sfat' || kind === 'slr') {
+        if (isEmp()) return;
+        if (kind === 'slit') { wkSaveSaleLitres(pid, date, shift, el.value); save(); if (!wkSaleList(pid, date, shift).length) document.querySelectorAll('#manualPage .mp-in[data-kind=sfat],#manualPage .mp-in[data-kind=slr]').forEach(x => { if (x.dataset.pid === pid && x.dataset.date === date && x.dataset.shift === shift) x.value = ''; }); }
+        else if (wkSetField(wkSaleList(pid, date, shift), kind === 'sfat' ? 'fat' : 'lr', el.value, 'sale')) save();
+        else if (el.value !== '') el.value = '';
+    } else if (kind === 'fat' || kind === 'lr') {
         if (canEditCell(pid, date, shift) && wkSetField(cellEntries(pid, date, shift), kind, el.value, 'milk')) save();
         else if (el.value !== '') el.value = '';
     } else {
@@ -1119,25 +1189,33 @@ function commitCell(el) {
 }
 
 function updateManualTotals() {
-    const days = manualDays(), shifts = activeShifts();
+    const cols = manualCols();
     document.querySelectorAll('#manualPage [data-tot]').forEach(td => {
         const [d, s, g] = td.dataset.tot.split('|'); td.textContent = lit(sumCell(d, s, g === '1'));
     });
     document.querySelectorAll('#manualPage [data-rowtot]').forEach(td => {
-        const all = shifts.includes('evening') ? [...shifts, 'afternoon'] : shifts;
-        td.textContent = lit(sum(days.flatMap(d => all.map(s => cellEntries(td.dataset.rowtot, d, s))).flat(), e => e.litres));
+        td.textContent = lit(sum(cols.flatMap(c => colShifts(c.s).map(s => cellEntries(td.dataset.rowtot, c.d, s))).flat(), e => e.litres));
     });
     document.querySelectorAll('#manualPage [data-grand]').forEach(g => {
         const ts = g.dataset.grand === '1';
-        g.textContent = lit(sum(days.flatMap(d => shifts.map(s => sumCell(d, s, ts))), x => x));
+        g.textContent = lit(sum(cols, c => sumCell(c.d, c.s, ts)));
+    });
+    document.querySelectorAll('#manualPage [data-stot]').forEach(td => {
+        const [d, s] = td.dataset.stot.split('|'); td.textContent = lit(sum(db.entries.filter(e => e.type === 'sell' && e.date === d && e.shift === s), e => e.litres));
+    });
+    document.querySelectorAll('#manualPage [data-srowtot]').forEach(td => {
+        td.textContent = lit(sum(cols.flatMap(c => wkSaleList(td.dataset.srowtot, c.d, c.s)), e => e.litres));
+    });
+    document.querySelectorAll('#manualPage [data-sgrand]').forEach(g => {
+        g.textContent = lit(sum(cols.flatMap(c => db.entries.filter(e => e.type === 'sell' && e.date === c.d && e.shift === c.s)), e => e.litres));
     });
 }
 
 function renderManual() {
-    const days = manualDays(), shifts = activeShifts(), today = todayStr();
-    const isCurrent = manual.week ? days.includes(today) : manual.date === today;
+    const cols = manualCols(), days = manualDays(), shifts = activeShifts(), today = todayStr();
+    const isCurrent = manual.week ? manual.ws === weekStart(today, nowShift()) : manual.date === today;
     const title = manual.week
-        ? `7-Day Register · ${shortDate(days[0])} – ${shortDate(days[6])}`
+        ? `7-Day Register · Mon evening ${shortDate(manual.ws)} – Mon morning ${shortDate(fmt(addDays(parse(manual.ws), 7)))}`
         : parse(manual.date).toLocaleDateString('en-GB', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' });
 
     const sellers = manualSellers();
@@ -1148,19 +1226,18 @@ function renderManual() {
     // A customer gets a second "Afternoon" row when the shift allows it (or afternoon milk already exists)
     const hasAft = p => evOn && ((canAft && (p.shift === 'afternoon' || p.shift === 'all')) || days.some(d => cellEntries(p.id, d, 'afternoon').length));
     const blk = '<td class="mp-blk"></td>';
-    const cols = days.length * shifts.length;
     // one row of cells for a customer (litres / fat / LR); `aft` = the afternoon row: Morning is blocked, milk goes in the Evening column
-    const cells = (p, kind, aft) => days.map(d => shifts.map(s => (aft && s === 'morning') ? blk : `<td>${cellInput(p.id, d, aft ? 'afternoon' : s, kind)}</td>`).join('')).join('');
+    const cells = (p, kind, aft) => cols.map(c => (aft && c.s === 'morning') ? blk : `<td>${cellInput(p.id, c.d, aft ? 'afternoon' : c.s, kind)}</td>`).join('');
     const sn = (c, extra) => week ? `<td class="s1">${c}</td>` : `<td>${c}</td>`;
     const nameTd = (txt, cls) => `<td class="mp-name ${week ? 's2 ' : ''}${cls || ''}">${txt}</td>`;
     const rowTot = p => `<td class="mp-rt" data-rowtot="${p.id}"></td>`;
     const head = () => week
         ? `<thead><tr><th rowspan="2" class="s1">#</th><th rowspan="2" class="s2">Customer</th>
-            ${days.map(d => `<th colspan="${shifts.length}" class="${d === today ? 'today' : ''}">${dl(d)}</th>`).join('')}<th rowspan="2">Total</th></tr>
-            <tr>${days.map(d => shifts.map(s => `<th class="${d === today ? 'today' : ''}">${s === 'morning' ? 'M' : 'E'}</th>`).join('')).join('')}</tr></thead>`
+            ${days.map(d => `<th colspan="${cols.filter(c => c.d === d).length}" class="${d === today ? 'today' : ''}">${dl(d)}</th>`).join('')}<th rowspan="2">Total</th></tr>
+            <tr>${cols.map(c => `<th class="${c.d === today ? 'today' : ''}">${c.s === 'morning' ? 'M' : 'E'}</th>`).join('')}</tr></thead>`
         : `<thead><tr><th style="width:44px">#</th><th style="text-align:left">Customer Name</th>${shifts.map(s => `<th>${MSH[s]}</th>`).join('')}</tr></thead>`;
     const foot = g => week
-        ? `<tfoot><tr><td class="s1"></td><td class="mp-name s2">Total</td>${days.map(d => shifts.map(s => `<td data-tot="${d}|${s}|${g}"></td>`).join('')).join('')}<td data-grand="${g}"></td></tr></tfoot>`
+        ? `<tfoot><tr><td class="s1"></td><td class="mp-name s2">Total</td>${cols.map(c => `<td data-tot="${c.d}|${c.s}|${g}"></td>`).join('')}<td data-grand="${g}"></td></tr></tfoot>`
         : `<tfoot><tr><td></td><td class="mp-name">Total</td>${shifts.map(s => `<td data-tot="${manual.date}|${s}|${g}"></td>`).join('')}</tr></tfoot>`;
     const tail = p => week ? rowTot(p) : '';
 
@@ -1177,6 +1254,20 @@ function renderManual() {
             <tr class="mp-sub">${sn('')}${nameTd('LR', 'mp-sublbl')}${cells(p, 'lr', aft)}${week ? '<td></td>' : ''}</tr>`;
         return set(false) + (hasAft(p) ? set(true) : '');
     }).join('');
+    // Sale to sellers (Admin only): litres, Fat and LR per shift, like the Weekly Sheet's blue section
+    const saleIn = (b, kind, c) => `<input class="mp-in" inputmode="decimal" enterkeyhint="next" autocomplete="off" placeholder="—" value="${(() => { const m = wkSaleList(b.id, c.d, c.s); return !m.length ? '' : kind === 'slit' ? wkNumOrEmpty(sum(m, e => e.litres)) : wkNumOrEmpty(m[0][kind === 'sfat' ? 'fat' : 'lr']); })()}"
+        data-pid="${b.id}" data-date="${c.d}" data-shift="${c.s}" data-kind="${kind}" data-col="${c.s}" oninput="onCellInput(this)" onchange="onCellChange(this)" onfocus="this.select()">`;
+    const buyersSorted = db.buyers.slice().sort((a, b) => (Number(a.excelRow) || 1e9) - (Number(b.excelRow) || 1e9) || String(a.name).localeCompare(String(b.name)));
+    const saleRows = buyersSorted.map((b, i) => {
+        const r = (kind, label, cls, last) => `<tr class="${cls}">${sn(kind === 'slit' ? i + 1 : '')}${nameTd(label, kind === 'slit' ? 'mp-sale-name' : 'mp-sublbl')}${cols.map(c => `<td>${saleIn(b, kind, c)}</td>`).join('')}${week ? (kind === 'slit' ? `<td class="mp-rt" data-srowtot="${b.id}"></td>` : '<td></td>') : ''}</tr>`;
+        return r('slit', esc(b.name), 'mp-saler') + r('sfat', 'Fat', 'mp-sub mp-saler') + r('slr', 'LR', 'mp-sub mp-saler');
+    }).join('');
+    const saleFoot = week
+        ? `<tfoot><tr><td class="s1"></td><td class="mp-name s2">Total</td>${cols.map(c => `<td data-stot="${c.d}|${c.s}"></td>`).join('')}<td data-sgrand="1"></td></tr></tfoot>`
+        : `<tfoot><tr><td></td><td class="mp-name">Total</td>${cols.map(c => `<td data-stot="${c.d}|${c.s}"></td>`).join('')}</tr></tfoot>`;
+    const saleTable = isEmp() ? '' : (db.buyers.length
+        ? `<h3 class="mp-sec mp-sec-sale">🛒 Sellers (Sale) <small>litres · Fat · LR</small></h3><table class="mp-table mp-sale${week ? ' mp-reg' : ''}">${head().replace('Customer Name', 'Seller Name').replace('>Customer<', '>Seller<')}<tbody>${saleRows}</tbody>${saleFoot}</table>`
+        : `<h3 class="mp-sec mp-sec-sale">🛒 Sellers (Sale)</h3><p style="padding:6px 4px 14px">No sellers yet. <button class="btn" onclick="actions.buyer()">➕ Add Seller</button></p>`);
     const empty = scopeSellers().length === 0;
     const normalTable = sellers.length ? `<table class="mp-table${week ? ' mp-reg' : ''}">${head()}<tbody>${normalRows}</tbody>${foot(0)}</table>` : '';
     const tsTable = tsList.length ? `<h3 class="mp-sec">⚗️ TS Customers <small>litres · Fat · LR</small></h3><table class="mp-table mp-ts${week ? ' mp-reg' : ''}">${head()}<tbody>${tsRows}</tbody>${foot(1)}</table>` : '';
@@ -1185,6 +1276,7 @@ function renderManual() {
         table = isEmp() ? `<p style="padding:18px">No customers are assigned to you yet. Please contact the Admin.</p>`
             : `<p style="padding:18px">Please add a customer first.</p><button class="btn" onclick="actions.seller()">➕ Add Customer</button>`;
     } else table = normalTable + tsTable;
+    table += saleTable;
 
     $('#manualPage').innerHTML = `
         <div class="mp-top"><button class="mp-back" onclick="showDashboard()">← Dashboard</button><h2>✍️ Manual Entry</h2></div>
@@ -1546,22 +1638,24 @@ function initRatePage() {
 
 // Empty or invalid input gives null (no result)
 function tsVal(id) {
-    const v = $('#' + id).value.trim();
+    const el = $('#' + id); if (!el) return null;
+    const v = el.value.trim();
     if (v === '') return null;
     const n = Number(v);
     return Number.isFinite(n) && n >= 0 ? n : null;
 }
 
 function tsCompute() {
-    const fat = tsVal('tsFat'), lr = tsVal('tsLR');
+    const fat = tsVal('tsFat'), lr = tsVal('tsLR'), vol = tsVal('tsVol');
     const snf = (fat !== null && lr !== null) ? (0.22 * fat) + 0.72 + (0.25 * lr) : null;
     const ts = snf !== null ? (snf + fat) / 13 : null;
     $('#tsSnf').value = snf === null ? '' : snf.toFixed(2);
     $('#tsTs').value = ts === null ? '' : ts.toFixed(2);
+    if ($('#tsTotal')) $('#tsTotal').value = (ts === null || vol === null) ? '' : (ts * vol).toFixed(2);
 }
 
 function tsClear() {
-    ['tsFat', 'tsLR'].forEach(id => { $('#' + id).value = ''; });
+    ['tsFat', 'tsLR', 'tsVol', 'tsTotal'].forEach(id => { const el = $('#' + id); if (el) el.value = ''; });
     $('#tsSnf').value = ''; $('#tsTs').value = '';
     $('#tsFat').focus();
 }
@@ -1569,13 +1663,13 @@ function tsClear() {
 function openTsPage() {
     closeAll(); closeModal();
     showPage('tsPage');
-    ['tsFat', 'tsLR'].forEach(id => { $('#' + id).value = ''; });
+    ['tsFat', 'tsLR', 'tsVol', 'tsTotal'].forEach(id => { const el = $('#' + id); if (el) el.value = ''; });
     $('#tsSnf').value = ''; $('#tsTs').value = '';
     $('#tsFat').focus(); window.scrollTo(0, 0);
 }
 
 function initTsPage() {
-    ['tsFat', 'tsLR'].forEach(id => $('#' + id).addEventListener('input', tsCompute));
+    ['tsFat', 'tsLR', 'tsVol'].forEach(id => { const el = $('#' + id); if (el) el.addEventListener('input', tsCompute); });
     $('#tsClear').addEventListener('click', tsClear);
     $('#tsForm').addEventListener('submit', ev => ev.preventDefault());
 }
@@ -2333,16 +2427,25 @@ actions.sales = () => openSalesPage();
 
 /* ---------- New day: the dashboard refreshes itself to Today ---------- */
 (function () {
-    let day = todayStr();
+    // The week sheet changes on Monday at 12:00 noon (Monday evening starts the new week), not only at midnight.
+    let day = todayStr(), wkKey = weekStart(todayStr(), nowShift()), shiftNow = nowShift();
     function newDayCheck() {
-        if (todayStr() === day) return;
-        day = todayStr();
-        view = { mode: 'today', offset: 0 };
-        render();
+        const d = todayStr(), k = weekStart(d, nowShift()), sh = nowShift();
+        if (d === day && k === wkKey && sh === shiftNow) return;
+        const newDay = d !== day, newWeek = k !== wkKey;
+        day = d; wkKey = k; shiftNow = sh;
+        if (newDay) view = { mode: 'today', offset: 0 };
+        if (newWeek) { wk.offset = 0; pmOffset = 0; if (view.mode === 'week') view.offset = 0; }
+        const vis = id => { const el = document.getElementById(id); return el && !el.hidden; };
+        if (vis('weekPage')) wkRender();
+        else if (vis('payPage')) renderPay();
+        else if (vis('manualPage')) { if (newDay) manual.date = d; if (newWeek) manual.ws = k; renderManual(); }
+        else if (vis('dashPage')) render();
     }
-    setInterval(newDayCheck, 30000);
+    setInterval(newDayCheck, 15000);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) newDayCheck(); });
     window.addEventListener('focus', newDayCheck);
+    window.__weekCheck = newDayCheck;
 })();
 
 applyDark();
@@ -2360,18 +2463,25 @@ function writeSession(s, remember) {
 }
 function clearSession() { try { localStorage.removeItem(SESSION_KEY); sessionStorage.removeItem(SESSION_KEY); } catch (e) { } }
 
+// Icons for the login screen (clean line icons instead of emoji)
+const LG_EYE = {
+    show: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 12S5.5 5 12 5s10.5 7 10.5 7-4 7-10.5 7S1.5 12 1.5 12z"/><circle cx="12" cy="12" r="3"/></svg>',
+    hide: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.9 17.9A10.9 10.9 0 0 1 12 19c-6.5 0-10.5-7-10.5-7a19.3 19.3 0 0 1 5-5.6M9.9 5.2A10.4 10.4 0 0 1 12 5c6.5 0 10.5 7 10.5 7a19.5 19.5 0 0 1-2.6 3.6M1 1l22 22M14.1 14.1a3 3 0 0 1-4.2-4.2"/></svg>'
+};
+const LG_LOGO = '<svg viewBox="0 0 24 24" width="38" height="38" fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 2h6M10 2v3.2c0 .5-.2 1-.6 1.4L8.4 7.7A4 4 0 0 0 7 10.7V20a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2v-9.3a4 4 0 0 0-1.4-3L14.6 6.6c-.4-.4-.6-.9-.6-1.4V2"/><path d="M7 13h10"/></svg>';
+
 (function buildLogin() {
     const el = document.createElement('div');
     el.id = 'loginScreen'; el.className = 'lg-screen'; el.hidden = true;
     el.innerHTML = `
         <div class="lg-card">
-            <div class="lg-logo">🥛</div>
+            <div class="lg-logo">${LG_LOGO}</div>
             <h1>Cheema Milk Collection</h1>
             <p class="lg-sub" id="lgSub">Dairy Management System</p>
 
             <div class="lg-tabs" id="lgTabs" role="tablist">
-                <button type="button" class="active" data-lgmode="admin" role="tab">👑 Admin</button>
-                <button type="button" data-lgmode="employee" role="tab">🧑‍💼 Employee</button>
+                <button type="button" class="active" data-lgmode="admin" role="tab">Admin</button>
+                <button type="button" data-lgmode="employee" role="tab">Employee</button>
             </div>
 
             <form id="lgForm" novalidate autocomplete="off">
@@ -2380,14 +2490,14 @@ function clearSession() { try { localStorage.removeItem(SESSION_KEY); sessionSto
                     <small class="lg-err" id="lgErrUser"></small></div>
                 <div class="lg-field"><label for="lgPass" id="lgPassLbl">Password</label>
                     <div class="lg-pw"><input id="lgPass" type="password" placeholder="Enter your password" autocomplete="current-password">
-                    <button type="button" id="lgEye" aria-label="Show password">👁</button></div>
+                    <button type="button" id="lgEye" aria-label="Show password">${LG_EYE.show}</button></div>
                     <small class="lg-err" id="lgErrPass"></small></div>
                 <div class="lg-field" id="lgConfWrap" hidden><label for="lgConf">Confirm password</label>
                     <input id="lgConf" type="password" placeholder="Re-enter password" autocomplete="new-password">
                     <small class="lg-err" id="lgErrConf"></small></div>
                 <label class="lg-remember"><input type="checkbox" id="lgRemember" checked> Keep me signed in</label>
                 <div class="lg-formerr" id="lgErrForm" role="alert"></div>
-                <button class="lg-btn" id="lgBtn" type="submit">Login ↗</button>
+                <button class="lg-btn" id="lgBtn" type="submit">Sign In</button>
             </form>
             <p class="lg-foot" id="lgFoot"></p>
         </div>`;
@@ -2397,7 +2507,7 @@ function clearSession() { try { localStorage.removeItem(SESSION_KEY); sessionSto
     $('#lgEye').addEventListener('click', () => {
         const p = $('#lgPass'), show = p.type === 'password';
         p.type = show ? 'text' : 'password'; $('#lgConf').type = p.type;
-        $('#lgEye').textContent = show ? '🙈' : '👁';
+        $('#lgEye').innerHTML = show ? LG_EYE.hide : LG_EYE.show; $('#lgEye').setAttribute('aria-label', show ? 'Hide password' : 'Show password');
     });
     ['lgUser', 'lgPass', 'lgConf'].forEach(id => $('#' + id).addEventListener('input', () => { lgClear(); }));
     $('#lgForm').addEventListener('submit', lgSubmit);
@@ -2414,11 +2524,11 @@ function lgRender() {
     $('#lgConfWrap').hidden = !setup;
     $('#lgPassLbl').textContent = setup ? 'New Password' : 'Password';
     $('#lgPass').autocomplete = setup ? 'new-password' : 'current-password';
-    $('#lgBtn').textContent = setup ? 'Create Admin Account ✔' : 'Login ↗';
+    $('#lgBtn').textContent = setup ? 'Create Admin Account' : 'Sign In';
     $('#lgSub').textContent = setup ? 'First time: set the Admin password' : 'Dairy Management System';
     $('#lgFoot').textContent = loginMode === 'admin'
         ? 'Admin username: admin'
-        : 'Employee username and password are created by the Admin in Add Employee. Internet is needed for the first login.';
+        : 'Employee accounts are created by the Administrator. An internet connection is required for the first sign-in.';
     if (loginMode === 'admin') $('#lgUser').value = 'admin';
     else if ($('#lgUser').value === 'admin') $('#lgUser').value = '';
     $('#lgUser').readOnly = setup;
@@ -2485,7 +2595,7 @@ function showLogin() {
     session = null; closeAll(); closeModal();
     document.body.classList.add('locked'); document.body.classList.remove('is-employee');
     $('#loginScreen').hidden = false;
-    loginMode = 'admin'; $('#lgPass').value = ''; $('#lgConf').value = ''; $('#lgPass').type = 'password'; $('#lgConf').type = 'password'; $('#lgEye').textContent = '👁';
+    loginMode = 'admin'; $('#lgPass').value = ''; $('#lgConf').value = ''; $('#lgPass').type = 'password'; $('#lgConf').type = 'password'; $('#lgEye').innerHTML = LG_EYE.show; $('#lgEye').setAttribute('aria-label', 'Show password');
     lgRender();
     setTimeout(() => (lgSetup() ? $('#lgPass') : $('#lgPass')).focus(), 50);
 }
@@ -2583,6 +2693,8 @@ function wkData() {
         return c < 0 || c > 13 ? -1 : c;
     };
     const list = scopeEntries(db.entries);
+    // Boxes where a 0 was entered on purpose ("no milk today") must show 0, not stay empty
+    const zeroCells = new Set();
     const fill = people => {
         const idx = new Map(people.map((s, i) => [s.id, i]));
         const grid = people.map(() => new Array(14).fill(0));
@@ -2595,6 +2707,7 @@ function wkData() {
             if (e.type !== 'buy' || !idx.has(e.personId)) return;
             const c = colOf(e); if (c < 0) return;
             const i = idx.get(e.personId), l = Number(e.litres) || 0;
+            if (e.litres !== '' && e.litres != null && l === 0) zeroCells.add(`${e.personId}|${c}|${e.shift === 'afternoon' ? 'a' : 'n'}`);
             amt[i] += entryAmount(e) || 0;
             rate[i] = entryRate(e) || rate[i];
             const af = e.shift === 'afternoon';
@@ -2639,7 +2752,7 @@ function wkData() {
         drops.push({ emp: emp.username, name: emp.name || emp.username, trips, dcol, ccol });
     });
     return {
-        drops, start, sellers, grid: N.grid, amt: N.amt, rate: N.rate, aGrid: N.aG,
+        zeroCells, drops, start, sellers, grid: N.grid, amt: N.amt, rate: N.rate, aGrid: N.aG,
         tsSellers, taGrid: T.aG, taFat: T.aF, taLr: T.aL, taTs: T.aT, tGrid: T.grid, tAmt: T.amt, tRate: T.rate, tFat: T.fat, tLr: T.lr, tTs: T.ts,
         blocks: [...blocks.values()].sort((a, b) => { const ra = Number((db.buyers.find(x => x.id === a.id) || {}).excelRow) || 1e9, rb = Number((db.buyers.find(x => x.id === b.id) || {}).excelRow) || 1e9; return ra - rb || a.name.localeCompare(b.name); })
     };
@@ -2650,8 +2763,7 @@ const wkCls = c => (c % 2 === 0 ? 'ev' : 'mo');
 
 function wkRender() {
     const pg = $('#weekPage'); if (!pg || pg.hidden) return;
-    const { start, sellers, grid, amt, rate, aGrid, tsSellers, taGrid, taFat, taLr, taTs, tGrid, tAmt, tRate, tFat, tLr, tTs, blocks, drops } = wkData();
-    const sn = n => `<span class="wk-sn">${n}</span>`;
+    const { zeroCells, start, sellers, grid, amt, rate, aGrid, tsSellers, taGrid, taFat, taLr, taTs, tGrid, tAmt, tRate, tFat, tLr, tTs, blocks, drops } = wkData();
     const end = addDays(start, 7);
     $('#wkLabel').textContent = `Monday evening – Monday morning · ${longDate(start)} – ${longDate(end)}`;
     $('#wkPrev').nextElementSibling.classList.toggle('active', wk.offset === 0);
@@ -2674,7 +2786,9 @@ function wkRender() {
         kind = kind || 'lit';
         if (kind === 'x') return `<td class="${wkCls(c)}">${content}</td>`;
         const d = cellDate(c), sh = shOv || cellShift(c), ok = (kind[0] === 's' || kind[0] === 'd') ? !isEmp() : canEditCell(pid, d, sh);
-        return `<td class="${wkCls(c)}${ok ? ' wk-cell' : ''}"${ok ? ` data-wkk="${kind}" data-wkp="${pid}" data-wkd="${d}" data-wks="${sh}"${extra || ''}` : ''}>${content}</td>`;
+        if (kind === 'lit' && content === '' && zeroCells.has(`${pid}|${c}|${sh === 'afternoon' ? 'a' : 'n'}`)) content = '0';
+        const mc = kind === 'lit' ? multiCell(pid, d, sh) : null;
+        return `<td class="${wkCls(c)}${ok ? ' wk-cell' : ''}${mc ? ' wk-multi' : ''}"${mc ? ` title="${esc(mc)}"` : ''}${ok ? ` data-wkk="${kind}" data-wkp="${pid}" data-wkd="${d}" data-wks="${sh}"${extra || ''}` : ''}>${content}</td>`;
     };
     // Editable rate cell (admin only): sets the rate for this week
     const rateTd = (kind, pid, val, extra) => `<td class="${extra || 'wk-rate'} adm-only wk-cell" data-wkk="${kind}" data-wkp="${pid}" data-cur="${val || ''}">${val || ''}</td>`;
@@ -2689,8 +2803,8 @@ function wkRender() {
         const r = grid[i], a = aGrid[i], af = hasAf(s, a), span = af ? ' rowspan="2"' : '';
         const t = r.reduce((x, y) => x + y, 0) + a.reduce((x, y) => x + y, 0); all += t; allAmt += amt[i];
         r.forEach((v, c) => colT[c] += v + a[c]);
-        body += `<tr${mkAttr(s.id)}><td class="wk-name${isEmp() ? '' : ' wk-mkbtn'}"${isEmp() ? '' : ` data-mk="${s.id}"`}>${sn(i + 1)}${esc(s.name)}</td>${r.map((v, c) => cellTd(s.id, c, wkNum(v))).join('')}<td class="wk-tot"${span}>${t ? t.toFixed(1) : '0.0'}</td>${rateTd('rate', s.id, rate[i]).replace('<td ', '<td' + span + ' ')}<td class="wk-amt adm-only"${span}>${Math.round(amt[i])}</td></tr>`;
-        if (af) body += `<tr${mkAttr(s.id, 'wk-afr')}><td class="wk-name">${esc(s.name)} · Aft</td>${a.map((v, c) => c % 2 ? blk(c) : cellTd(s.id, c, wkNum(v), 'lit', '', 'afternoon')).join('')}</tr>`;
+        body += `<tr${mkAttr(s.id)}><td class="wk-name${isEmp() ? '' : ' wk-mkbtn'}" data-sn="${i + 1}"${isEmp() ? '' : ` data-mk="${s.id}"`}>${esc(s.name)}</td>${r.map((v, c) => cellTd(s.id, c, wkNum(v))).join('')}<td class="wk-tot"${span}>${t ? t.toFixed(1) : '0.0'}</td>${rateTd('rate', s.id, rate[i]).replace('<td ', '<td' + span + ' ')}<td class="wk-amt adm-only"${span}>${Math.round(amt[i])}</td></tr>`;
+        if (af) body += `<tr${mkAttr(s.id, 'wk-afr')}><td class="wk-name"><span class="wk-nm">${esc(s.name)}</span> <span class="wk-aft">· Aft</span></td>${a.map((v, c) => c % 2 ? blk(c) : cellTd(s.id, c, wkNum(v), 'lit', '', 'afternoon')).join('')}</tr>`;
     });
     if (!sellers.length) body = '<tr><td colspan="18" style="padding:20px;text-align:center">No customers yet</td></tr>';
     const foot = `<tr class="wk-black"><td class="wk-name">Total</td>${colT.map(v => `<td>${Math.round(v * 10) / 10}</td>`).join('')}<td>${all.toFixed(1)}</td><td class="adm-only"></td><td class="adm-only">${Math.round(allAmt)}</td></tr>`;
@@ -2699,7 +2813,7 @@ function wkRender() {
     const tsColT = new Array(14).fill(0);
     if (tsSellers.length) {
         tsBlock += `<tr class="wk-gap"><td colspan="18"></td></tr><tr class="wk-sec"><td colspan="18">🧮 TS Customers · Fat / LR / TS</td></tr>`;
-        const tsRow = (label, cells, cls) => `<tr class="${cls}"><td class="wk-name">${label}</td>${cells.join('')}`;
+        const tsRow = (label, cells, cls, no) => `<tr class="${cls}"><td class="wk-name"${no ? ` data-sn="${no}"` : ''}>${label}</td>${cells.join('')}`;
         tsSellers.forEach((s, i) => {
             const l = tGrid[i], al = taGrid[i], af = hasAf(s, al);
             const t = l.reduce((a, b) => a + b, 0) + al.reduce((a, b) => a + b, 0);
@@ -2708,7 +2822,7 @@ function wkRender() {
             l.forEach((v, c) => { tsColT[c] += v + al[c]; });
             const sub = v => v.reduce((a, b) => a + b, 0);
             const tailEmpty = '<td class="wk-tot"></td><td class="adm-only"></td><td class="adm-only"></td></tr>';
-            tsBlock += tsRow(sn(sellers.length + i + 1) + esc(s.name), l.map((v, c) => cellTd(s.id, c, wkNum(v))), 'wk-b-name') + `<td class="wk-tot">${af ? (sub(l) ? sub(l).toFixed(1) : '0.0') : (t ? t.toFixed(1) : '0.0')}</td><td class="wk-rate adm-only"></td><td class="wk-amt adm-only"></td></tr>`;
+            tsBlock += tsRow(esc(s.name), l.map((v, c) => cellTd(s.id, c, wkNum(v))), 'wk-b-name', sellers.length + i + 1) + `<td class="wk-tot">${af ? (sub(l) ? sub(l).toFixed(1) : '0.0') : (t ? t.toFixed(1) : '0.0')}</td><td class="wk-rate adm-only"></td><td class="wk-amt adm-only"></td></tr>`;
             tsBlock += tsRow('Fat', l.map((v, c) => cellTd(s.id, c, v ? (tFat[i][c] / v).toFixed(1) : '', 'fat')), 'wk-b-fat') + tailEmpty;
             const lrTail = af ? tailEmpty : '<td class="wk-tot wk-lbl">Total TS</td><td class="wk-lbl adm-only">Rate / TS</td><td class="wk-lbl adm-only">Payment</td></tr>';
             tsBlock += tsRow('LR', l.map((v, c) => cellTd(s.id, c, v ? (tLr[i][c] / v).toFixed(1) : '', 'lr')), 'wk-b-lr') + lrTail;
@@ -2716,7 +2830,7 @@ function wkRender() {
             tsBlock += tsRow('TS', tTs[i].map((v, c) => `<td class="${wkCls(c)}">${wkTs(v)}</td>`), 'wk-b-ts') + (af ? tailEmpty : tsTail);
             if (af) {
                 const bl = (c, fn) => c % 2 ? blk(c) : fn(c);
-                tsBlock += tsRow(esc(s.name) + ' · Aft', al.map((v, c) => bl(c, () => cellTd(s.id, c, wkNum(v), 'lit', '', 'afternoon'))), 'wk-b-name wk-afr') + `<td class="wk-tot">${sub(al) ? sub(al).toFixed(1) : '0.0'}</td><td class="wk-rate adm-only"></td><td class="wk-amt adm-only"></td></tr>`;
+                tsBlock += tsRow('<span class="wk-nm">' + esc(s.name) + '</span> <span class="wk-aft">· Aft</span>', al.map((v, c) => bl(c, () => cellTd(s.id, c, wkNum(v), 'lit', '', 'afternoon'))), 'wk-b-name wk-afr') + `<td class="wk-tot">${sub(al) ? sub(al).toFixed(1) : '0.0'}</td><td class="wk-rate adm-only"></td><td class="wk-amt adm-only"></td></tr>`;
                 tsBlock += tsRow('Fat', al.map((v, c) => bl(c, () => cellTd(s.id, c, v ? (taFat[i][c] / v).toFixed(1) : '', 'fat', '', 'afternoon'))), 'wk-b-fat wk-afr') + tailEmpty;
                 tsBlock += tsRow('LR', al.map((v, c) => bl(c, () => cellTd(s.id, c, v ? (taLr[i][c] / v).toFixed(1) : '', 'lr', '', 'afternoon'))), 'wk-b-lr wk-afr') + '<td class="wk-tot wk-lbl">Total TS</td><td class="wk-lbl adm-only">Rate / TS</td><td class="wk-lbl adm-only">Payment</td></tr>';
                 tsBlock += tsRow('TS', taTs[i].map((v, c) => c % 2 ? blk(c) : `<td class="${wkCls(c)}">${wkTs(v)}</td>`), 'wk-b-ts wk-afr') + tsTail;
@@ -2737,8 +2851,8 @@ function wkRender() {
         blocks.forEach((b, bi) => {
             const tot = b.l.reduce((x, y) => x + y, 0), ts = b.t.reduce((x, y) => x + y, 0);
             saleAll += tot; salePay += b.pay; b.l.forEach((v, c) => gT[c] += v);
-            const row = (label, f, cls, kind) => `<tr class="adm-only wk-sl ${cls}"><td class="wk-name">${label}</td>${b.l.map((v, c) => cellTd(b.id, c, f(c, v), kind)).join('')}`;
-            sale += row(sn(bi + 1) + esc(b.name), (c, v) => wkNum(v), 'wk-b-name', 'slit') + `<td class="wk-tot">${tot.toFixed(1)}</td><td class="wk-rate"></td><td class="wk-amt"></td></tr>`;
+            const row = (label, f, cls, kind, no) => `<tr class="adm-only wk-sl ${cls}"><td class="wk-name"${no ? ` data-sn="${no}"` : ''}>${label}</td>${b.l.map((v, c) => cellTd(b.id, c, f(c, v), kind)).join('')}`;
+            sale += row(esc(b.name), (c, v) => wkNum(v), 'wk-b-name', 'slit', bi + 1) + `<td class="wk-tot">${tot.toFixed(1)}</td><td class="wk-rate"></td><td class="wk-amt"></td></tr>`;
             sale += row('Fat', (c, v) => v ? (b.f[c] / v).toFixed(1) : '', 'wk-b-fat', 'sfat') + '<td class="wk-tot"></td><td></td><td></td></tr>';
             sale += row('LR', (c, v) => v ? (b.r[c] / v).toFixed(1) : '', 'wk-b-lr', 'slr') + '<td class="wk-tot wk-lbl">Total TS</td><td class="wk-lbl">Rate / TS</td><td class="wk-lbl">Payment</td></tr>';
             sale += row('TS', (c, v) => wkTs(b.t[c]), 'wk-b-ts', 'x') + `<td class="wk-tot">${wkTs(ts) || '0.00'}</td>${rateTd('srate', b.id, b.rate)}<td class="wk-amt">${Math.round(b.pay)}</td></tr>`;
@@ -2775,10 +2889,30 @@ function wkRender() {
         });
     }
     $('#wkTable').innerHTML = `<thead>${h1}${h2}</thead><tbody>${body}${foot}${tsBlock}${sale}${dsec}</tbody>`;
+    wkSerialCol();
     const mor = pColT.reduce((a, v, c) => a + (c % 2 === 1 ? v : 0), 0);
     const aft = aGrid.concat(taGrid).reduce((a, r) => a + r.reduce((x, y) => x + y, 0), 0), eve = pAll - mor - aft;
     $('#wkSum').classList.toggle('wk-sum4', aft > 0);
     $('#wkSum').innerHTML = `<div><small>Total</small><b>${lit(pAll)}</b></div><div><small>🌅 Morning</small><b>${lit(mor)}</b></div>${aft > 0 ? `<div><small>☀️ Afternoon</small><b>${lit(aft)}</b></div>` : ''}<div><small>🌇 Evening</small><b>${lit(eve)}</b></div>`;
+}
+
+// Serial numbers get their own narrow column; label rows (Total, Fat, LR ...) span both columns, full-width rows get one more
+function wkSerialCol() {
+    const t = $('#wkTable');
+    t.querySelectorAll('thead tr:first-child').forEach(tr => {
+        const th = document.createElement('th'); th.rowSpan = 2; th.className = 'wk-sno'; th.textContent = '#';
+        tr.insertBefore(th, tr.firstChild);
+        const nm = tr.querySelector('th.wk-name'); if (nm) nm.classList.add('wk-cnh');
+    });
+    t.querySelectorAll('tbody tr').forEach(tr => {
+        const first = tr.firstElementChild; if (!first) return;
+        if (first.colSpan === 18) { first.colSpan = 19; return; }
+        if (!first.classList.contains('wk-name')) return;
+        if (first.dataset.sn) {
+            const td = document.createElement('td'); td.className = 'wk-sno'; td.textContent = first.dataset.sn;
+            tr.insertBefore(td, first); first.classList.add('wk-cn');
+        } else first.colSpan = 2;
+    });
 }
 
 function wkCsv() {

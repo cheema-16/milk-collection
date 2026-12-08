@@ -1613,3 +1613,51 @@ body.dark tr.dragging td { background: #1d3a2d; }
 .wk-table td.ev.er-oth, .wk-table td.mo.er-oth { color: #7a8a83; font-style: italic; font-weight: 400; }
 .wk-sumr td.er-gain { color: #6fe3a5; } .wk-sumr td.er-loss { color: #ff9a8f; }
 body.dark .er-name { color: #6fd3a2; }
+
+/* Login screen: clean icons */
+.lg-pw button { color: #71857c; line-height: 0; display: flex; align-items: center; justify-content: center; }
+.lg-pw button:hover, .lg-pw button:focus-visible { color: #087b4b; }
+.lg-logo svg { display: block; }
+
+/* Manual Entry: Fat and LR boxes get their own colours so they are easy to tell apart */
+.mp-in[data-kind=fat], .mp-in[data-kind=sfat] { background: #ffe3ea; border-color: #f0a3b8; }
+.mp-in[data-kind=lr], .mp-in[data-kind=slr] { background: #dbeeff; border-color: #92c3ee; }
+.mp-in[data-kind=fat][readonly], .mp-in[data-kind=lr][readonly] { opacity: .75; }
+.mp-sublbl { font-weight: 700; font-size: 12.5px; }
+tr.mp-sub td.mp-sublbl { color: #b03a5e; }
+tr.mp-sub + tr.mp-sub td.mp-sublbl { color: #1e63a8; }
+.mp-sec-sale { color: #1e63a8; }
+.mp-table tr.mp-saler td.mp-sale-name { background: #dbeeff; color: #174d85; font-weight: 700; }
+.mp-sale tfoot td { background: #e7f2ff; color: #1e63a8; }
+body.dark .mp-in[data-kind=fat], body.dark .mp-in[data-kind=sfat] { background: #3a1f29; border-color: #7a3a52; color: #ffd6e0; }
+body.dark .mp-in[data-kind=lr], body.dark .mp-in[data-kind=slr] { background: #172f46; border-color: #2f5f8c; color: #cfe6ff; }
+body.dark tr.mp-sub td.mp-sublbl { color: #ff9fba; }
+body.dark tr.mp-sub + tr.mp-sub td.mp-sublbl { color: #8fc4ff; }
+body.dark .mp-table tr.mp-saler td.mp-sale-name { background: #172f46; color: #cfe6ff; }
+body.dark .mp-sale tfoot td { background: #122534; color: #8fc4ff; }
+
+
+/* A box that holds milk from more than one entry (two employees, same customer, same shift) */
+.mp-in.mp-multi { background: #e5d4ff !important; border-color: #8e5cd9 !important; color: #3b1b78; font-weight: 700; }
+.wk-table td.wk-multi { background: #e5d4ff !important; color: #3b1b78 !important; font-weight: 800; box-shadow: inset 0 0 0 2px #8e5cd9; }
+body.dark .mp-in.mp-multi { background: #3a2a63 !important; border-color: #a07ae8 !important; color: #efe6ff; }
+body.dark .wk-table td.wk-multi { background: #3a2a63 !important; color: #efe6ff !important; box-shadow: inset 0 0 0 2px #a07ae8; }
+
+/* Customers / Sellers lists: two groups */
+.list-sub { margin: 14px 0 6px; font-size: 13px; font-weight: 700; color: #4d6b60; }
+body.dark .list-sub { color: #9fc4b2; }
+
+/* Weekly Sheet: separate serial number column and one-line customer names */
+.wk-table .wk-sno { position: sticky; left: 0; z-index: 1; width: 34px; min-width: 34px; max-width: 34px; padding: 0 !important; background: var(--wk-name); color: #4d6b60; font-size: 11px; font-weight: 800; text-align: center; }
+.wk-table thead th.wk-sno { z-index: 3; background: #075b38; color: #fff; font-size: 12px; }
+.wk-table td.wk-cn, .wk-table thead th.wk-cnh { left: 34px; }
+.wk-table td.wk-cn { white-space: nowrap; max-width: none; width: auto; min-width: 128px; overflow-wrap: normal; font-size: 13px; padding: 4px 12px 4px 8px; }
+.wk-table .wk-nm, .wk-table .wk-aft { white-space: nowrap; }
+.wk-table .wk-nm { display: inline-block; }
+.wk-table tr.wk-b-name .wk-sno { background: #d4eadc; }
+.wk-table tr.wk-sl .wk-sno { background: #c9ddf0; }
+.wk-table tr.wk-sl.wk-b-name .wk-sno { background: #a9c8e5; }
+body.dark .wk-table .wk-sno { color: #9fc4b2; }
+body.dark .wk-table tr.wk-b-name .wk-sno { background: #234a38; }
+body.dark .wk-table tr.wk-sl .wk-sno, body.dark .wk-table tr.wk-sl.wk-b-name .wk-sno { background: #1f4263; }
+@media (max-width: 600px) { .wk-table td.wk-cn { min-width: 118px; font-size: 12.5px; } }

@@ -1661,3 +1661,17 @@ body.dark .wk-table .wk-sno { color: #9fc4b2; }
 body.dark .wk-table tr.wk-b-name .wk-sno { background: #234a38; }
 body.dark .wk-table tr.wk-sl .wk-sno, body.dark .wk-table tr.wk-sl.wk-b-name .wk-sno { background: #1f4263; }
 @media (max-width: 600px) { .wk-table td.wk-cn { min-width: 118px; font-size: 12.5px; } }
+
+/* Wide screens (computer / tablet): use the full width instead of leaving empty space on both sides */
+@media (min-width: 900px) {
+    .container { max-width: none; padding-left: 28px; padding-right: 28px; }
+    #sellPage, #ratePage, #tsPage, #payPage, #depPage { max-width: 960px; }
+}
+
+/* Weekly Sheet: the Rate column is hidden until the small button in its header is pressed */
+.wk-table .wk-rt { margin-left: 5px; border: 0; border-radius: 6px; background: rgba(255, 255, 255, .22); color: #fff; font-size: 15px; font-weight: 700; line-height: 1; padding: 3px 7px; cursor: pointer; }
+.wk-table .wk-rt:hover { background: rgba(255, 255, 255, .38); }
+.wk-table.rate-hidden .wk-rc { width: 30px; min-width: 30px; max-width: 30px; padding: 0 !important; overflow: hidden; font-size: 0; color: transparent !important; pointer-events: none; }
+.wk-table.rate-hidden .wk-rc * { display: none; }
+.wk-table.rate-hidden thead .wk-rc { pointer-events: auto; }
+.wk-table.rate-hidden thead .wk-rc .wk-rt { display: inline-block; margin: 0; font-size: 15px; color: #fff; pointer-events: auto; }

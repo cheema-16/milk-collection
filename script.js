@@ -80,7 +80,7 @@ function getRange(v = view) {
 /* ---------- Dashboard render ---------- */
 function render() {
     const r = getRange();
-    const rows = scopeEntries(db.entries).filter(r.test);
+    const rows = liveList(scopeEntries(db.entries)).filter(r.test);
     const buy = rows.filter(e => e.type === 'buy'), sell = rows.filter(e => e.type === 'sell');
 
     $('#todayDate').textContent = new Date().toDateString();
@@ -139,7 +139,7 @@ function renderChart(r) {
     const days = [];
     const startDate = r.start ? r.start : addDays(new Date(), -6);
     for (let i = 0; i < 7; i++) days.push(addDays(startDate, i));
-    const all = scopeEntries(db.entries);
+    const all = liveList(scopeEntries(db.entries));
     const inn = days.map(d => sum(all.filter(e => e.type === 'buy' && e.date === fmt(d)), e => e.litres));
     const out = isEmp() ? days.map(() => 0) : days.map(d => sum(all.filter(e => e.type === 'sell' && e.date === fmt(d)), e => e.litres));
     const max = Math.max(...inn, ...out, 1), h = v => (v ? Math.max(v / max * 100, 4) : 0);
@@ -163,7 +163,7 @@ function personName(e) {
 function renderEntries() {
     const q = $('#searchBox').value.trim().toLowerCase();
     const stamp = e => e.date + ' ' + String(e.time || '').padStart(5, '0') + ' ' + String(e.ts || '').padStart(15, '0');
-    const rows = scopeEntries(db.entries).slice().sort((a, b) => stamp(b).localeCompare(stamp(a)))
+    const rows = liveList(scopeEntries(db.entries)).slice().sort((a, b) => stamp(b).localeCompare(stamp(a)))
         .filter(e => !q || personName(e).toLowerCase().includes(q)).slice(0, 20);
     const dLbl = d => { const p = parse(d); return p ? p.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }) : d; };
     const sLbl = { morning: '🌅 Morning', afternoon: '☀️ Afternoon', evening: '🌇 Evening' };
@@ -324,7 +324,7 @@ function rpModel() {
     const typeName = t => (t === 'buy' ? 'Collection' : 'Sale');
     const who = rp.type === 'buy' ? 'Customer' : rp.type === 'sell' ? 'Seller' : 'Name';
     const shiftName = s => (s === 'morning' ? 'Morning' : s === 'evening' ? 'Evening' : s || '');
-    const rows = db.entries.filter(e => r.test(e) && (all || e.type === rp.type))
+    const rows = liveList(db.entries).filter(e => r.test(e) && (all || e.type === rp.type))
         .sort((a, b) => a.date.localeCompare(b.date) || (a.shift === b.shift ? 0 : a.shift === 'morning' ? -1 : 1) || personName(a).localeCompare(personName(b)));
     const ts = e => saleTs(e);
     const title = rp.type === 'buy' ? 'Milk Collection Report' : rp.type === 'sell' ? 'Milk Sales Report' : 'Milk Collection & Sales Report';
@@ -1067,19 +1067,30 @@ function manualShift(s) {
 /* data helpers (uses db.entries, type 'buy') */
 // A plain employee sees only the milk he entered himself; the Admin and counter accounts see everyone's
 const visE = e => !isEmp() || isCounter() || e.by === session.user;
-const cellEntries = (pid, d, s) => db.entries.filter(e => e.type === 'buy' && e.personId === pid && e.date === d && e.shift === s && visE(e));
-// Admin / counter: a box that holds milk from more than one entry (e.g. two employees collected from the same customer)
+const cellEntriesAll = (pid, d, s) => db.entries.filter(e => e.type === 'buy' && e.personId === pid && e.date === d && e.shift === s && visE(e));
+// Admin / counter: where the Admin entered his own final figure (ovr) for a box, the employees' entries in that box are not counted
+// (the employees keep seeing exactly what they wrote)
+const liveCell = m => ((isEmp() && !isCounter()) || !m.some(e => e.ovr) ? m : m.filter(e => e.ovr));
+const cellEntries = (pid, d, s) => liveCell(cellEntriesAll(pid, d, s));
+const cellKeyOf = e => `${e.personId}|${e.date}|${e.shift}`;
+function liveList(list) {
+    if ((isEmp() && !isCounter()) || !list.some(e => e.ovr)) return list;
+    const ov = new Set(list.filter(e => e.ovr && e.type === 'buy').map(cellKeyOf));
+    return list.filter(e => e.ovr || e.type !== 'buy' || !ov.has(cellKeyOf(e)));
+}
+// Admin / counter: purple only when TWO OR MORE EMPLOYEES put milk (more than 0) in the same box.
+// Zero entries and the Admin's own figure never count.
 const multiCell = (pid, d, s) => {
     if (isEmp() && !isCounter()) return null;
-    const m = cellEntries(pid, d, s);
-    return m.length > 1 ? m.map(e => `${e.byName || e.by || 'Admin'} ${Math.round(e.litres * 100) / 100} L`).join(' + ') : null;
+    const m = cellEntries(pid, d, s).filter(e => e.by && e.by !== 'admin' && !e.ovr && Number(e.litres) > 0);
+    return new Set(m.map(e => e.by)).size > 1 ? m.map(e => `${e.byName || e.by} ${Math.round(e.litres * 100) / 100} L`).join(' + ') : null;
 };
 function cellValue(pid, d, s) {
     const m = cellEntries(pid, d, s);
     return m.length ? String(Math.round(sum(m, e => e.litres) * 100) / 100) : '';
 }
 const colShifts = s => s === 'evening' ? ['evening', 'afternoon'] : [s];
-const sumCell = (d, s, ts) => sum(db.entries.filter(e => e.type === 'buy' && e.date === d && colShifts(s).includes(e.shift) && inScope(e.personId) && visE(e) && isTsSeller(e.personId) === !!ts), e => e.litres);
+const sumCell = (d, s, ts) => sum(liveList(db.entries).filter(e => e.type === 'buy' && e.date === d && colShifts(s).includes(e.shift) && inScope(e.personId) && visE(e) && isTsSeller(e.personId) === !!ts), e => e.litres);
 // Employees may edit only today's entries, for their own shift and assigned customers
 const canEditCell = (pid, d, s) => !isEmp() || (d === todayStr() && empShifts().includes(s) && inScope(pid));
 
@@ -1100,6 +1111,27 @@ function saveCell(pid, date, shift, raw, fromSheet) {
     if (!canEditCell(pid, date, shift)) return;
     const v = parseFloat(raw);
     const all = cellEntries(pid, date, shift), me = session ? session.user : 'admin';
+    if (!isEmp()) {
+        // Admin: the figure he types is the FINAL value of the box. Employees' entries stay as they wrote them, but are no longer counted here.
+        const everyone = cellEntriesAll(pid, date, shift), emps = everyone.filter(e => e.by !== me && !e.ovr), mine = everyone.filter(e => e.by === me || e.ovr);
+        if (emps.length) {
+            if (raw === '' || isNaN(v)) { if (mine.length) db.entries = db.entries.filter(e => !mine.includes(e)); }   // cleared: the employees' figures count again
+            else if (!mine.length && Math.abs(v - sum(emps, e => e.litres)) < 0.005) return;                        // same as the employees' total: nothing to override
+            else if (mine.length) {
+                const o = mine[0]; o.litres = v; o.ovr = true; o.amount = p.type === 'ts' ? 0 : v * (o.rate || 0);
+                if (p.type === 'ts') wkRecalcTs(o);
+                const extra = mine.slice(1); if (extra.length) db.entries = db.entries.filter(e => !extra.includes(e));
+            } else {
+                const now = new Date();
+                db.entries.push({
+                    id: uid(), ts: String(now.getTime()), type: 'buy', personId: pid, sellerName: p.name, shift, litres: v, ovr: true,
+                    date, time: `${pad(now.getHours())}:${pad(now.getMinutes())}`, createdAt: now.toISOString(),
+                    fat: 0, snf: 0, lr: 0, rate: 0, amount: 0, ...stamp()
+                });
+            }
+            save(); return;
+        }
+    }
     const others = all.filter(e => e.by !== me), m = all.filter(e => e.by === me || !others.length);
     if (others.length) {
         // Milk from other people (employees) is already in this box: the number typed is the TOTAL, so only my own part changes
@@ -1153,6 +1185,29 @@ document.addEventListener('keydown', ev => {
     const nxt = all[all.indexOf(el) + 1];
     if (nxt) { nxt.focus(); nxt.select(); nxt.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
     else { el.blur(); toast('Last customer ✔'); }
+});
+// Arrow keys move between the boxes of the Manual register as well
+document.addEventListener('keydown', ev => {
+    const el = ev.target;
+    if (!/^Arrow(Up|Down|Left|Right)$/.test(ev.key) || !el.classList || !el.classList.contains('mp-in')) return;
+    const td = el.closest('td'), tr = td && td.parentNode; if (!tr) return;
+    let nxt = null;
+    if (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') {
+        const list = [...tr.querySelectorAll('.mp-in')].filter(x => !x.readOnly), i = list.indexOf(el);
+        nxt = ev.key === 'ArrowRight' ? list[i + 1] : list[i - 1];
+    } else {
+        const next = r => (ev.key === 'ArrowDown' ? r.nextElementSibling : r.previousElementSibling);
+        for (let row = next(tr); row && !nxt; row = next(row)) {
+            const x = row.cells[td.cellIndex] && row.cells[td.cellIndex].querySelector('.mp-in');
+            if (x && !x.readOnly) nxt = x;
+        }
+    }
+    if (!nxt) return;
+    ev.preventDefault();
+    clearTimeout(el._t);
+    el.value = cleanNum(el.value); if (el.value === '.') el.value = '';
+    if (!el.readOnly) commitCell(el);
+    nxt.focus(); nxt.select(); nxt.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 });
 function onCellInput(el) {
     const c = cleanNum(el.value); if (c !== el.value) el.value = c;
@@ -1693,7 +1748,7 @@ const pmHasRate = e => e.amount > 0 || e.rate > 0 || applicableRate(e.personId, 
 // Per farmer: milk, amount, advance, deduction (min of advance and amount), net, and advance left for next week
 function pmData(off = pmOffset) {
     const w = pmWeek(off), st = settleStore()[w.key];
-    const rows = db.entries.filter(e => e.type === 'buy' && w.test(e));
+    const rows = liveList(db.entries).filter(e => e.type === 'buy' && w.test(e));
     const data = db.sellers.map(s => {
         const mine = rows.filter(e => e.personId === s.id);
         const litres = sum(mine, e => e.litres);
@@ -2152,7 +2207,7 @@ const tcRange = () => getRange(tc.view);
 // Customer-wise purchase totals; each entry is counted once
 function tcData() {
     const r = tcRange(), seen = new Set(), by = new Map();
-    scopeEntries(db.entries).forEach(e => {
+    liveList(scopeEntries(db.entries)).forEach(e => {
         if (e.type !== 'buy' || seen.has(e.id)) return;
         seen.add(e.id);
         if (!r.test(e)) return;
@@ -2313,7 +2368,7 @@ function slData() {
     const sales = db.entries.filter(e => e.type === 'sell' && r.test(e) && inShift(e) && Number(e.litres) > 0)
         .filter(e => !q || nm(e).toLowerCase().includes(q))
         .sort((a, b) => b.date.localeCompare(a.date) || slShiftOrder(a.shift) - slShiftOrder(b.shift) || String(a.ts).localeCompare(String(b.ts)));
-    const collected = sum(db.entries.filter(e => e.type === 'buy' && r.test(e) && inShift(e)), e => e.litres);
+    const collected = sum(liveList(db.entries).filter(e => e.type === 'buy' && r.test(e) && inShift(e)), e => e.litres);
     const sold = sum(db.entries.filter(e => e.type === 'sell' && r.test(e) && inShift(e)), e => e.litres);
     return { r, sales, nm, collected, sold };
 }
@@ -2669,7 +2724,7 @@ actions.changePassword = changePwModal;
 
 
 /* ================= Daily Summary + Weekly Sheet ================= */
-const wk = { offset: 0 };
+const wk = { offset: 0, showRate: false };
 const WK_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const wkNum = n => n ? String(Math.round(n * 100) / 100) : '';
 
@@ -2692,7 +2747,7 @@ function wkData() {
         const d = Math.round((parse(e.date) - start) / 86400000), c = e.shift === 'morning' ? 2 * d - 1 : 2 * d;
         return c < 0 || c > 13 ? -1 : c;
     };
-    const list = scopeEntries(db.entries);
+    const list = liveList(scopeEntries(db.entries));
     // Boxes where a 0 was entered on purpose ("no milk today") must show 0, not stay empty
     const zeroCells = new Set();
     const fill = people => {
@@ -2770,7 +2825,7 @@ function wkRender() {
     const dayCell = (d, span) => `<th colspan="${span}" class="wk-day">${WK_DAYS[d % 7]}<small>${addDays(start, d).getDate()}/${addDays(start, d).getMonth() + 1}</small></th>`;
     let h1 = '<tr><th rowspan="2" class="wk-name">Customer</th>' + dayCell(0, 1);
     for (let d = 1; d <= 6; d++) h1 += dayCell(d, 2);
-    h1 += dayCell(7, 1) + '<th rowspan="2" class="wk-tot">Total</th><th rowspan="2" class="wk-rate adm-only">Rate</th><th rowspan="2" class="wk-amt adm-only">Amount</th></tr>';
+    h1 += dayCell(7, 1) + '<th rowspan="2" class="wk-tot">Total</th><th rowspan="2" class="wk-rate adm-only"><span class="wk-rl">Rate</span><button type="button" class="wk-rt" id="wkRateBtn" title="Show / hide the rate column" aria-label="Show or hide the rate column">›</button></th><th rowspan="2" class="wk-amt adm-only">Amount</th></tr>';
     let h2 = '<tr><th class="wk-sub">Eve</th>';
     for (let d = 1; d <= 6; d++) h2 += '<th class="wk-sub">Morn</th><th class="wk-sub">Eve</th>';
     h2 += '<th class="wk-sub">Morn</th></tr>';
@@ -2913,6 +2968,32 @@ function wkSerialCol() {
             tr.insertBefore(td, first); first.classList.add('wk-cn');
         } else first.colSpan = 2;
     });
+    wkGridCols(t);
+    applyRateCol();
+}
+
+// Real column number of every box (rowspan / colspan aware). The Rate column is number 17.
+function wkGridCols(t) {
+    const busy = [];
+    [...t.tBodies[0].rows].forEach(tr => {
+        const occ = busy.map(v => v > 0);
+        let col = 0;
+        [...tr.cells].forEach(td => {
+            while (occ[col]) col++;
+            td.dataset.gc = col;
+            if (col === 17 && td.colSpan === 1) td.classList.add('wk-rc');
+            if (td.rowSpan > 1) for (let k = 0; k < td.colSpan; k++) busy[col + k] = td.rowSpan;
+            col += td.colSpan;
+        });
+        occ.forEach((o, i) => { if (o) busy[i]--; });
+        busy.forEach((v, i) => { if (v > 0 && !occ[i]) busy[i] = v - 1; });
+    });
+    const hr = t.querySelector('thead th.wk-rate'); if (hr) hr.classList.add('wk-rc');
+}
+function applyRateCol() {
+    const t = $('#wkTable'); if (!t) return;
+    t.classList.toggle('rate-hidden', !wk.showRate);
+    const b = $('#wkRateBtn'); if (b) b.textContent = wk.showRate ? '‹' : '›';
 }
 
 function wkCsv() {
@@ -3182,6 +3263,7 @@ function wkMarkClick(id) {
 
 // Delegated: one listener for the whole sheet
 document.addEventListener('click', ev => {
+    if (ev.target.closest && ev.target.closest('#wkRateBtn')) { wk.showRate = !wk.showRate; applyRateCol(); return; }
     const nm = ev.target.closest && ev.target.closest('#weekPage td[data-mk]');
     if (nm) { if (wkOpenCell) wkCloseCell(true); wkMarkClick(nm.dataset.mk); return; }
     const td = ev.target.closest && ev.target.closest('#weekPage td[data-wkp]');
@@ -3194,11 +3276,38 @@ document.addEventListener('click', ev => {
     // tapping anywhere else closes the open cell and saves it
     if (wkOpenCell && !(ev.target.closest && ev.target.closest('.wk-in'))) wkCloseCell(true);
 });
+// Arrow keys move between the boxes: Up / Down = same column, Left / Right = same line
+function wkNeighbour(td, key) {
+    const ok = x => x.dataset.wkp && x.offsetParent && !(x.classList.contains('wk-rc') && !wk.showRate);
+    const tr = td.parentNode, gc = +td.dataset.gc;
+    if (key === 'ArrowLeft' || key === 'ArrowRight') {
+        const cells = [...tr.cells].filter(ok).sort((a, b) => a.dataset.gc - b.dataset.gc), i = cells.indexOf(td);
+        return key === 'ArrowRight' ? cells[i + 1] : cells[i - 1];
+    }
+    const next = r => (key === 'ArrowDown' ? r.nextElementSibling : r.previousElementSibling);
+    for (let row = next(tr); row; row = next(row)) {
+        const c = [...row.cells].find(x => +x.dataset.gc === gc && ok(x));
+        if (c) return c;
+    }
+    return null;
+}
+function wkOpenLike(ref) {
+    const q = Object.entries({ wkk: ref.wkk, wkp: ref.wkp, wkd: ref.wkd, wks: ref.wks, wkt: ref.wkt }).filter(([, v]) => v !== undefined).map(([k, v]) => `[data-${k}="${v}"]`).join('');
+    const td = $('#wkTable').querySelector('td' + q);
+    if (td) { wkOpenCellEdit(td); td.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
+}
 document.addEventListener('keydown', ev => {
     if (!wkOpenCell) return;
     if (ev.key === 'Enter') { ev.preventDefault(); wkCloseCell(true); }
     else if (ev.key === 'Escape') { ev.preventDefault(); wkCloseCell(false); }
     else if (ev.key === 'Tab') { ev.preventDefault(); wkCloseCell(true); }
+    else if (/^Arrow(Up|Down|Left|Right)$/.test(ev.key)) {
+        const nb = wkNeighbour(wkOpenCell, ev.key); if (!nb) return;
+        ev.preventDefault();
+        const ref = Object.assign({}, nb.dataset);
+        wkCloseCell(true);
+        wkOpenLike(ref);
+    }
 });
 document.addEventListener('focusout', ev => {
     if (wkOpenCell && ev.target && ev.target.classList && ev.target.classList.contains('wk-in')) {

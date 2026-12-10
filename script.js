@@ -193,7 +193,7 @@ const actions = {
     buyer() { peopleModal('buyer'); },
     system: systemModal, payment: openPayPage, print: printModal, backup: backupModal,
     buy() { buyMilkModal(); }, sell() { openSellPage(); }, manual() { openManualPage(); },
-    rate: rateModal, rates: openRatePage, ts: openTsPage, delivery: openDeliveryModal
+    rate: rateModal, rates: openRatePage, ts: openTsPage, chiller: openChillerPage, delivery: openDeliveryModal
 };
 document.addEventListener('click', ev => {
     const el = ev.target.closest('[data-action]');
@@ -986,7 +986,7 @@ function openManualPage() {
     showPage('manualPage');
     renderManual(); window.scrollTo(0, 0);
 }
-const PAGES = ['dashPage', 'manualPage', 'sellPage', 'ratePage', 'tsPage', 'payPage'];
+const PAGES = ['dashPage', 'manualPage', 'sellPage', 'ratePage', 'tsPage', 'payPage', 'chillerPage'];
 function showPage(id) { PAGES.forEach(p => { $('#' + p).hidden = p !== id; }); }
 function showDashboard() { view = { mode: 'today', offset: 0 }; showPage('dashPage'); render(); }
 
@@ -1671,6 +1671,270 @@ function initTsPage() {
     $('#tsForm').addEventListener('submit', ev => ev.preventDefault());
 }
 
+/* ---------- Chiller Liter Calculator ---------- */
+// Charts live in chiller-data.js (built in) and in this phone's storage (added or corrected by the Admin).
+// chiller = { id, name, capacity, chart: { rowStart: [10 litre values for digits 0..9] } }
+const CH_KEY = 'cheemaChillers', CH_SEL = 'cheemaChillerSel';
+let chillers = [];
+const chBuiltIn = id => typeof CHILLER_DEFAULTS !== 'undefined' && CHILLER_DEFAULTS.some(c => c.id === id);
+function chLoad() {
+    let saved = [];
+    try { saved = JSON.parse(localStorage.getItem(CH_KEY)) || []; } catch (e) { }
+    chillers = saved.filter(c => c && c.id && c.name && c.chart);
+    if (typeof CHILLER_DEFAULTS !== 'undefined') CHILLER_DEFAULTS.forEach(d => { if (!chillers.some(c => c.id === d.id)) chillers.push(JSON.parse(JSON.stringify(d))); });
+}
+function chSave() {
+    try { localStorage.setItem(CH_KEY, JSON.stringify(chillers)); return true; }
+    catch (e) { toast('Could not save on this phone'); return false; }
+}
+const chGet = id => chillers.find(c => c.id === id);
+
+// Every reading that has a litre value, in order: [[reading, litres], ...]
+function chPoints(c) {
+    const out = [];
+    Object.keys(c.chart).map(Number).sort((a, b) => a - b).forEach(row => (c.chart[row] || []).forEach((v, i) => { if (v !== null && v !== undefined) out.push([row + i, v]); }));
+    return out;
+}
+// Problems found automatically: blank cells inside the chart, litres going down, or an unusually big jump
+function chIssues(c) {
+    const pts = chPoints(c), bad = {}, notes = [];
+    const steps = pts.slice(1).map((p, i) => p[1] - pts[i][1]).filter(d => d >= 0).sort((a, b) => a - b);
+    const med = steps.length ? steps[Math.floor(steps.length / 2)] : 2, maxStep = Math.max(4, med * 3);
+    for (let i = 1; i < pts.length; i++) {
+        const [pr, pv] = pts[i - 1], [r, v] = pts[i];
+        if (v < pv) { bad[r] = bad[pr] = 1; notes.push(`${pr} → ${r}: litres go down (${pv} → ${v})`); }
+        else if (v - pv > maxStep && r - pr === 1) { bad[r] = bad[pr] = 1; notes.push(`${pr} → ${r}: big jump (${pv} → ${v})`); }
+    }
+    if (pts.length) {
+        const lo = pts[0][0], hi = pts[pts.length - 1][0], have = new Set(pts.map(p => p[0]));
+        for (let r = lo; r <= hi; r++) if (!have.has(r)) { bad[r] = 1; notes.push(`${r}: blank in the chart`); }
+    }
+    return { bad, notes };
+}
+function chLookup(c, raw) {
+    const s = String(raw).trim();
+    if (!s) return { err: 'Enter the deep / scale reading' };
+    if (!/^\d+$/.test(s)) return { err: 'Enter a whole number (digits only)' };
+    const r = Number(s), pts = chPoints(c);
+    if (!pts.length) return { err: 'This chiller has no chart yet' };
+    const lo = pts[0][0], hi = pts[pts.length - 1][0];
+    if (r < lo || r > hi) return { err: `Reading ${r} is outside the chart (${lo} to ${hi})` };
+    const v = (c.chart[Math.floor(r / 10) * 10] || [])[r % 10];
+    if (v === null || v === undefined) return { err: `The chart has no clear value for ${r}. Ask the Admin to check the chart.` };
+    return { litres: v, warn: !!chIssues(c).bad[r] };
+}
+
+function chFillSelect() {
+    const sel = $('#chSel'); if (!sel) return;
+    const keep = sel.value || localStorage.getItem(CH_SEL);
+    sel.innerHTML = chillers.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
+    if (keep && chGet(keep)) sel.value = keep;
+}
+function chShowResult(html, bad) {
+    const el = $('#chResult'); el.className = 'ch-result' + (bad ? ' bad' : ''); el.innerHTML = html; el.hidden = false;
+}
+function chCompute() {
+    const c = chGet($('#chSel').value);
+    if (!c) return chShowResult('<b>Select a chiller</b>', true);
+    const r = chLookup(c, $('#chDeep').value);
+    if (r.err) return chShowResult(`<b>${esc(r.err)}</b>`, true);
+    chShowResult(`<b>Volume: ${Number(r.litres).toLocaleString('en-PK')} Liters</b>${r.warn ? '<div class="ch-warn">⚠ This chart value looks unusual. Please ask the Admin to check the chart.</div>' : ''}`);
+}
+function openChillerPage() {
+    closeAll(); closeModal(); chLoad(); chFillSelect();
+    showPage('chillerPage');
+    $('#chDeep').value = ''; $('#chResult').hidden = true;
+    $('#chManageBtn').hidden = !(session && session.role === 'admin');
+    $('#chDeep').focus(); window.scrollTo(0, 0);
+}
+function initChillerPage() {
+    $('#chForm').addEventListener('submit', ev => { ev.preventDefault(); chCompute(); });
+    $('#chDeep').addEventListener('input', ev => { ev.target.value = ev.target.value.replace(/\D/g, '').slice(0, 4); $('#chResult').hidden = true; });
+    $('#chSel').addEventListener('change', () => { try { localStorage.setItem(CH_SEL, $('#chSel').value); } catch (e) { } $('#chResult').hidden = true; $('#chDeep').focus(); });
+    $('#chClear').addEventListener('click', () => { $('#chDeep').value = ''; $('#chResult').hidden = true; $('#chDeep').focus(); });
+}
+
+/* ----- Admin: manage chillers, check/correct charts, import from Excel / CSV ----- */
+function chManage() {
+    if (!session || session.role !== 'admin') return;
+    chLoad();
+    openModal('🧊 Chillers', `
+        ${chillers.map(c => {
+            const n = chPoints(c).length, bad = Object.keys(chIssues(c).bad).length;
+            return `<div class="ch-item"><b>${esc(c.name)}</b>
+                <small>${Number(c.capacity) || 0} L tank · ${n} chart values · ${bad ? `⚠ ${bad} to check` : '✓ no problems found'}</small>
+                <div class="ch-btns">
+                    <button onclick="chGrid('${c.id}')">🔍 Check / Edit chart</button>
+                    <button onclick="chEdit('${c.id}')">✏️ Details / New chart</button>
+                    ${chBuiltIn(c.id) ? `<button class="red" onclick="chReset('${c.id}')">↩ Original chart</button>` : `<button class="red" onclick="chDelete('${c.id}')">🗑 Delete</button>`}
+                </div></div>`;
+        }).join('') || '<p class="note">No chillers yet.</p>'}
+        <button class="btn green" onclick="chEdit('')">➕ Add New Chiller</button>
+        <p class="ch-note">Charts are saved on this phone. Open the chart and compare it with the paper chart to check every number.</p>`);
+}
+function chImportBox() {
+    return `<label>Chart from Excel</label>
+        <input type="file" id="chFile" accept=".xlsx,.csv,.tsv,.txt" onchange="chPickFile(this)">
+        <label>…or paste the cells here</label>
+        <textarea id="chText" class="ch-modal-area" placeholder="Copy the cells in Excel and paste here" oninput="chPreview()"></textarea>
+        <div id="chInfo" class="ch-sum"></div>
+        <p class="ch-note">Excel layout: first column = row start (20, 30, 40 …), then 10 columns for digits 0 to 9 with the litres.<br>Or two columns: reading, litres. Keep blank cells blank.</p>`;
+}
+function chEdit(id) {
+    const c = id ? chGet(id) : null;
+    openModal(c ? '✏️ Chiller Details' : '➕ New Chiller', `
+        <label>Chiller name</label>
+        <input id="chName" type="text" maxlength="40" placeholder="e.g. Pak Cool 1000 Liter" value="${c ? esc(c.name) : ''}">
+        <label>Capacity (litres)</label>
+        <input id="chCap" type="text" inputmode="numeric" maxlength="6" placeholder="1000" value="${c ? Number(c.capacity) || '' : ''}">
+        ${c ? '<p class="ch-note">To replace the chart, choose an Excel file or paste below. Leave empty to keep the current chart.</p>' : ''}
+        ${chImportBox()}
+        <button class="btn green" id="chSaveBtn" onclick="chSaveEdit('${id || ''}')">💾 Save</button>
+        <button class="btn ghost" onclick="chManage()">Cancel</button>`);
+}
+async function chSaveEdit(id) {
+    const name = $('#chName').value.trim(), cap = Number($('#chCap').value);
+    if (!name) return toast('Enter the chiller name');
+    if (!(cap > 0)) return toast('Enter the capacity in litres');
+    const text = $('#chText').value.trim(), p = text ? chParseText(text) : null;
+    if (p && p.err) return toast(p.err);
+    if (!id && !p) return toast('Add the chart: choose an Excel file or paste the cells');
+    if (id && p && !(await cloud.ask({ title: 'Replace the chart?', text: `The old chart of this chiller will be replaced by ${p.n} new values.`, ok: 'Replace', cancel: 'Cancel' }))) return;
+    let c = id ? chGet(id) : null;
+    if (!c) { c = { id: 'ch' + uid(), name, capacity: cap, chart: {} }; chillers.push(c); }
+    c.name = name; c.capacity = cap; if (p) c.chart = p.chart;
+    if (chSave()) { toast('Saved'); chManage(); }
+}
+async function chDelete(id) {
+    const c = chGet(id); if (!c || chBuiltIn(id)) return;
+    if (!(await cloud.ask({ title: 'Delete this chiller?', text: `"${c.name}" and its chart will be removed from this phone.`, ok: 'Delete', cancel: 'Cancel' }))) return;
+    chillers = chillers.filter(x => x.id !== id);
+    if (chSave()) { toast('Deleted'); chManage(); }
+}
+async function chReset(id) {
+    if (!(await cloud.ask({ title: 'Go back to the original chart?', text: 'Your corrections to this chart will be removed and the chart that came with the app is used again.', ok: 'Reset', cancel: 'Cancel' }))) return;
+    chillers = chillers.filter(x => x.id !== id); chLoad();
+    if (chSave()) { toast('Original chart restored'); chManage(); }
+}
+
+// Check / correct the chart cell by cell, laid out like the paper chart
+function chGrid(id) {
+    const c = chGet(id); if (!c) return;
+    const rows = Object.keys(c.chart).map(Number).sort((a, b) => a - b), bad = chIssues(c).bad;
+    openModal('🔍 ' + c.name, `
+        <div id="chSum"></div>
+        <p class="ch-note">Compare each row with the paper chart. Tap a number to correct it. A red cell needs checking. Changes are saved automatically.</p>
+        <div class="ch-gridwrap"><table class="ch-grid"><thead><tr><th>H</th>${[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(d => `<th>${d}</th>`).join('')}</tr></thead><tbody>
+        ${rows.map(r => `<tr><td class="h">${r}</td>${[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(d => {
+            const v = (c.chart[r] || [])[d];
+            return `<td><input type="text" inputmode="decimal" data-r="${r}" data-d="${d}" value="${v === null || v === undefined ? '' : v}" class="${bad[r + d] || v == null ? 'bad' : ''}" onchange="chCell('${id}',this)"></td>`;
+        }).join('')}</tr>`).join('')}
+        </tbody></table></div>
+        <button class="btn ghost" onclick="chManage()">← Back</button>`);
+    chSummary(c);
+}
+function chSummary(c) {
+    const el = $('#chSum'); if (!el) return;
+    const { notes } = chIssues(c), n = chPoints(c).length;
+    el.innerHTML = notes.length
+        ? `<div class="ch-sum bad">⚠ ${notes.length} place(s) to check (${n} values):<ul>${notes.slice(0, 12).map(t => `<li>${esc(t)}</li>`).join('')}</ul></div>`
+        : `<div class="ch-sum ok">✓ ${n} values, no problems found</div>`;
+}
+function chCell(id, input) {
+    const c = chGet(id); if (!c) return;
+    const r = Number(input.dataset.r), d = Number(input.dataset.d), t = input.value.trim();
+    if (t !== '' && !/^\d+(\.\d+)?$/.test(t)) { toast('Numbers only'); input.value = (c.chart[r][d] ?? ''); return; }
+    c.chart[r] = (c.chart[r] || new Array(10).fill(null)).slice();
+    c.chart[r][d] = t === '' ? null : Number(t);
+    chSave(); chSummary(c);
+    const bad = chIssues(c).bad;
+    document.querySelectorAll('.ch-grid input').forEach(i => { i.classList.toggle('bad', !!bad[Number(i.dataset.r) + Number(i.dataset.d)] || i.value === ''); });
+}
+
+// Reading an Excel (.xlsx) file in the browser: it is a zip file, so unzip the first sheet ourselves
+async function chXlsxRows(buf) {
+    const u8 = new Uint8Array(buf), dv = new DataView(buf), td = new TextDecoder();
+    let e = u8.length - 22;
+    while (e >= 0 && dv.getUint32(e, true) !== 0x06054b50) e--;
+    if (e < 0) throw new Error('zip');
+    const cnt = dv.getUint16(e + 10, true), files = {};
+    let p = dv.getUint32(e + 16, true);
+    for (let i = 0; i < cnt && dv.getUint32(p, true) === 0x02014b50; i++) {
+        const nl = dv.getUint16(p + 28, true), xl = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true);
+        files[td.decode(u8.subarray(p + 46, p + 46 + nl))] = { method: dv.getUint16(p + 10, true), size: dv.getUint32(p + 20, true), off: dv.getUint32(p + 42, true) };
+        p += 46 + nl + xl + cl;
+    }
+    const read = async name => {
+        const f = files[name]; if (!f) return null;
+        const s = f.off + 30 + dv.getUint16(f.off + 26, true) + dv.getUint16(f.off + 28, true), data = u8.subarray(s, s + f.size);
+        if (f.method === 0) return td.decode(data);
+        const ds = new DecompressionStream('deflate-raw'), w = ds.writable.getWriter();
+        w.write(data); w.close();
+        return td.decode(await new Response(ds.readable).arrayBuffer());
+    };
+    const sheetName = Object.keys(files).filter(n => /^xl\/worksheets\/sheet\d+\.xml$/.test(n)).sort((a, b) => parseInt(a.match(/\d+/)[0]) - parseInt(b.match(/\d+/)[0]))[0];
+    if (!sheetName) throw new Error('sheet');
+    const parser = new DOMParser(), shared = [];
+    const ssx = await read('xl/sharedStrings.xml');
+    if (ssx) parser.parseFromString(ssx, 'application/xml').querySelectorAll('si').forEach(si => shared.push([...si.querySelectorAll('t')].map(t => t.textContent).join('')));
+    const doc = parser.parseFromString(await read(sheetName), 'application/xml'), rows = [];
+    doc.querySelectorAll('row').forEach(row => {
+        const arr = [];
+        row.querySelectorAll('c').forEach(c => {
+            const ref = c.getAttribute('r') || '', letters = ref.replace(/[^A-Z]/gi, '').toUpperCase();
+            let col = 0; for (const ch of letters) col = col * 26 + ch.charCodeAt(0) - 64;
+            const v = c.querySelector('v'), t = c.getAttribute('t');
+            let val = '';
+            if (t === 's') val = v ? shared[Number(v.textContent)] || '' : '';
+            else if (t === 'inlineStr') val = [...c.querySelectorAll('t')].map(x => x.textContent).join('');
+            else if (v) val = v.textContent;
+            arr[Math.max(col - 1, 0)] = val;
+        });
+        rows.push(Array.from(arr, x => x === undefined ? '' : x));
+    });
+    return rows;
+}
+async function chPickFile(input) {
+    const f = input.files && input.files[0]; if (!f) return;
+    try {
+        let rows;
+        if (/\.xlsx$/i.test(f.name)) rows = await chXlsxRows(await f.arrayBuffer());
+        else if (/\.xls$/i.test(f.name)) return toast('Old .xls files are not supported. Save as .xlsx or CSV.');
+        else rows = (await f.text()).split(/\r?\n/).map(l => chSplit(l));
+        $('#chText').value = rows.map(r => r.join('\t')).join('\n');
+        chPreview();
+    } catch (e) { toast('Could not read this file. Try copy and paste instead.'); }
+}
+function chSplit(line) { const d = line.includes('\t') ? '\t' : line.includes(';') ? ';' : ','; return line.split(d).map(x => x.trim()); }
+
+// Excel text (tab / comma separated) -> chart. Grid rows: rowStart + 10 digits. List rows: reading, litres.
+function chParseText(text) {
+    const chart = {}, num = /^\d+(\.\d+)?$/;
+    const put = (r, v) => { const row = Math.floor(r / 10) * 10; chart[row] = chart[row] || new Array(10).fill(null); chart[row][r % 10] = v; };
+    let n = 0;
+    for (const line of text.split(/\r?\n/)) {
+        const c = chSplit(line);
+        if (!c.length || !/^\d+$/.test(c[0])) continue;
+        if (c.length >= 11) {
+            const start = Number(c[0]), vals = c.slice(1, 11);
+            if (start === 0 && vals.every((v, i) => Number(v) === i)) continue;      // header row 0 1 2 … 9
+            if (start % 10) return { err: `Row "${c[0]}": the first number must be 10, 20, 30 …` };
+            vals.forEach((v, i) => { if (num.test(v)) { put(start + i, Number(v)); n++; } });
+        } else if (c.length >= 2 && num.test(c[1])) { put(Number(c[0]), Number(c[1])); n++; }
+    }
+    return n ? { chart, n } : { err: 'No chart numbers found. Check the layout described below the box.' };
+}
+function chPreview() {
+    const el = $('#chInfo'), t = $('#chText').value.trim();
+    if (!el) return;
+    if (!t) { el.textContent = ''; el.className = 'ch-sum'; return; }
+    const p = chParseText(t);
+    if (p.err) { el.className = 'ch-sum bad'; el.textContent = p.err; return; }
+    const pts = chPoints({ chart: p.chart }), probs = chIssues({ chart: p.chart }).notes.length;
+    el.className = 'ch-sum ' + (probs ? 'bad' : 'ok');
+    el.textContent = `Found ${p.n} values, readings ${pts[0][0]} to ${pts[pts.length - 1][0]}` + (probs ? `. ⚠ ${probs} place(s) to check after saving.` : '. ✓ Looks fine.');
+}
+
 /* ---------- Payment Management page ---------- */
 // db.advances = [{ id, type: 'add' | 'cut', personId, amount, date, note, createdAt, settleKey? }]
 // db.settled  = { weekStart: { at, ded: { sellerId: deducted }, adv: { sellerId: advance before settling } } }
@@ -1850,6 +2114,7 @@ $('#searchBox').addEventListener('input', renderEntries);
 initSellPage();
 initRatePage();
 initTsPage();
+initChillerPage();
 initPayPage();
 
 render();

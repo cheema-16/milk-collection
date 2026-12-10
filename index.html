@@ -449,6 +449,43 @@
         </form>
     </main>
 
+    <!-- Chiller Liter Calculator -->
+    <main class="container ts-page" id="chillerPage" hidden>
+
+        <div class="sm-top">
+            <button type="button" class="sm-back" onclick="showDashboard()">← Dashboard</button>
+            <h2>🧊 Chiller Calculator</h2>
+        </div>
+
+        <section class="sm-hero">
+            <div>
+                <p>Milk in the chiller</p>
+                <h3>Deep reading to litres</h3>
+                <small>Chart based</small>
+            </div>
+            <div class="sm-hero-icon">🧊</div>
+        </section>
+
+        <form id="chForm" class="sm-card" novalidate>
+            <div class="sm-field" style="margin-top:14px">
+                <label for="chSel">Select Chiller</label>
+                <select id="chSel"></select>
+            </div>
+            <div class="sm-field" style="margin-top:12px">
+                <label for="chDeep">Enter Deep / Scale Reading</label>
+                <input id="chDeep" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="e.g. 250"
+                    autocomplete="off">
+            </div>
+            <div class="sm-actions">
+                <button type="submit" class="sm-btn sm-save">OK</button>
+                <button type="button" class="sm-btn sm-update" id="chClear">🧹 Clear</button>
+            </div>
+            <div id="chResult" class="ch-result" hidden></div>
+            <button type="button" class="sm-btn sm-update ch-manage" id="chManageBtn" onclick="chManage()" hidden>⚙️
+                Manage Chillers &amp; Charts</button>
+        </form>
+    </main>
+
     <!-- Payments -->
     <main class="container pay-page" id="payPage" hidden>
 
@@ -577,7 +614,7 @@
         <a href="#" data-action="manual" class="emp-only" hidden>✍️<small>Manual</small></a>
         <a href="#" data-action="delivery" class="emp-only" hidden>🚚<small>Trips</small></a>
         <a href="#" data-action="sell">💵<small>Sell Milk</small></a>
-        <a href="#" data-action="empReport">📋<small>Emp Report</small></a>
+        <a href="#" data-action="chiller">🧊<small>Chiller</small></a>
         <a href="#" data-action="ts">🧮<small>TS Calculator</small></a>
     </nav>
 
@@ -594,6 +631,7 @@
     <div id="toast" class="toast"></div>
 
     <script src="cloud.js"></script>
+    <script src="chiller-data.js"></script>
     <script src="script.js"></script>
     <script>
         // Register the offline cache (works on https:// or localhost only)

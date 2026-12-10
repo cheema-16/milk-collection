@@ -1662,3 +1662,42 @@ body.dark .wk-table tr.wk-sl .wk-sno, body.dark .wk-table tr.wk-sl.wk-b-name .wk
 .wk-table.rate-hidden .wk-rc * { display: none; }
 .wk-table.rate-hidden thead .wk-rc { pointer-events: auto; }
 .wk-table.rate-hidden thead .wk-rc .wk-rt { display: inline-block; margin: 0; font-size: 15px; color: #fff; pointer-events: auto; }
+/* ---------- Chiller Liter Calculator ---------- */
+.ch-result { margin-top: 20px; text-align: center; background: #e4f5eb; border: 2px solid #cfe8da; border-radius: 22px; padding: 22px 12px; }
+.ch-result b { display: block; font-size: 30px; color: #087b4b; line-height: 1.2; }
+.ch-result.bad { background: #fdecec; border-color: #f3c4c6; }
+.ch-result.bad b { font-size: 16px; color: #c0272d; }
+.ch-warn { margin-top: 10px; font-size: 13px; color: #b45309; font-weight: bold; }
+.ch-manage { width: 100%; margin-top: 16px; }
+.ch-item { border: 1px solid #e2eee6; border-radius: 14px; padding: 12px; margin-top: 12px; }
+.ch-item b { color: #087b4b; }
+.ch-item small { display: block; color: #6b7c74; margin: 2px 0 8px; }
+.ch-item .ch-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.ch-item .ch-btns button, .ch-mini { border: 0; border-radius: 20px; padding: 9px 14px; font-weight: bold; font-size: 13px; background: #e4f5eb; color: #087b4b; cursor: pointer; }
+.ch-item .ch-btns button.red { background: #fdecec; color: #c0272d; }
+.ch-note { font-size: 12px; color: #6b7c74; margin-top: 6px; }
+.ch-sum { margin-top: 10px; font-size: 13px; }
+.ch-sum.bad { color: #c0272d; }
+.ch-sum.ok { color: #087b4b; font-weight: bold; }
+.ch-sum ul { margin: 6px 0 0 18px; }
+.ch-gridwrap { overflow: auto; max-height: 55vh; margin-top: 10px; border: 1px solid #e2eee6; border-radius: 12px; }
+.ch-grid { border-collapse: collapse; width: 100%; min-width: 440px; }
+.ch-grid th { position: sticky; top: 0; background: #e4f5eb; color: #087b4b; font-size: 12px; padding: 6px 2px; z-index: 1; }
+.ch-grid td { padding: 0; border: 1px solid #eef4f0; }
+.ch-grid td.h { background: #f4faf6; color: #087b4b; font-weight: bold; text-align: center; font-size: 12px; padding: 0 4px; position: sticky; left: 0; }
+.ch-grid input { width: 100%; min-width: 40px; border: 0; padding: 8px 2px; text-align: center; font-size: 13px; background: transparent; color: inherit; }
+.ch-grid input:focus { outline: 2px solid #13a66a; background: #fff; }
+.ch-grid input.bad { background: #fdecec; color: #c0272d; font-weight: bold; }
+.ch-modal-area { width: 100%; min-height: 90px; border: 1.5px solid #d6e7dd; border-radius: 12px; padding: 10px; font-size: 13px; font-family: inherit; box-sizing: border-box; }
+body.dark .ch-result { background: #122019; border-color: #2b4a3c; }
+body.dark .ch-result b { color: #4fd08a; }
+body.dark .ch-result.bad { background: #2a1517; border-color: #5a2a2e; }
+body.dark .ch-item { border-color: #2b4a3c; }
+body.dark .ch-item b { color: #4fd08a; }
+body.dark .ch-item .ch-btns button, body.dark .ch-mini { background: #1f3a2e; color: #4fd08a; }
+body.dark .ch-gridwrap { border-color: #2b4a3c; }
+body.dark .ch-grid th, body.dark .ch-grid td.h { background: #1f3a2e; color: #4fd08a; }
+body.dark .ch-grid td { border-color: #22382d; }
+body.dark .ch-grid input:focus { background: #16261f; }
+body.dark .ch-grid input.bad { background: #3a1c1f; color: #ff8a8f; }
+body.dark .ch-modal-area { background: #0f1c16; color: #e4f1ea; border-color: #2b4a3c; }

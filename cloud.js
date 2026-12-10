@@ -640,7 +640,7 @@ function syncModal() {
     const s = cloud.status(), n = cloud.sync.outbox.length, last = cloud.sync.lastOk ? new Date(cloud.sync.lastOk).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'Never';
     openModal('🔄 Sync Status', `
         <div class="sync-box ${s.kind}"><b>${esc(s.text)}</b>
-            <p>Last fully synced: ${esc(last)}<br>Waiting to upload: ${n}<br>Logged in as: ${esc(cloud.username() || '—')}<br>Route: ${esc(CLOUD.url.replace('https://', ''))}<br>App version: v40 (8 Dec)</p></div>
+            <p>Last fully synced: ${esc(last)}<br>Waiting to upload: ${n}<br>Logged in as: ${esc(cloud.username() || '—')}<br>Route: ${esc(CLOUD.url.replace('https://', ''))}<br>App version: v46 (10 Dec)</p></div>
         ${cloud.noDeliveries ? '<p class="note">Trips are not saved online yet: run 006_deliveries.sql in the Supabase SQL Editor.</p>' : ''}
         ${cloud.sync.failed.length ? `<div class="sync-fail"><b>Could not upload</b>${cloud.sync.failed.slice(0, 8).map(f => `<p>${esc(failWhat(f))}<br><small>${esc(failWhy(f))}</small></p>`).join('')}
             <button class="btn" onclick="cloud.retryFailed()">Retry</button>

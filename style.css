@@ -97,7 +97,7 @@ body {
     gap: 14px;
 }
 
-.card, .panel, .quick {
+.card, .panel {
     background: white;
     border-radius: 17px;
     padding: 18px;
@@ -120,11 +120,11 @@ body {
     font-size: 22px;
 }
 
-.panel, .quick {
+.panel {
     margin-top: 20px;
 }
 
-.panel h3, .quick h3 {
+.panel h3 {
     margin-bottom: 18px;
 }
 
@@ -260,7 +260,6 @@ th {
         grid-template-columns: repeat(4, 1fr);
     }
 }
-
 
 /* =====================================================
    NEW ADDITIONS (the original styles above are unchanged)
@@ -974,7 +973,7 @@ body.dark { background: #0d1713; color: #e4f1ea }
 
 body.dark .welcome p,body.dark .date { color: #9db5aa }
 
-body.dark .card,body.dark .panel,body.dark .quick { background: #16261f; border: 1px solid #2b4a3c }
+body.dark .card, body.dark .panel { background: #16261f; border: 1px solid #2b4a3c }
 
 body.dark .card p { color: #9db5aa }
 
@@ -1111,14 +1110,12 @@ body.dark { color-scheme: dark; }
 body.dark .modal input, body.dark .modal select, body.dark input[type=search],
 body.dark .sm-field input, body.dark .sm-field select, body.dark .mp-in { background: #0f1c16; color: #e4f1ea; border-color: #2b4a3c; }
 body.dark ::placeholder { color: #6f877c; }
-body.dark .card, body.dark .panel, body.dark .quick { box-shadow: none; }
+body.dark .card, body.dark .panel { box-shadow: none; }
 
 /* ===== SYSTEM: TS rate + Dark mode ===== */
 .sys-box { background: #f4faf6; border: 1px solid #cfe8da; border-radius: 14px; padding: 14px; margin-bottom: 12px; }
 .sys-box label { display: block; font-weight: bold; font-size: 14px; margin-bottom: 8px; }
-.sys-row { display: flex; gap: 8px; }
-.sys-row input { flex: 1; min-width: 0; }
-.sys-row .btn { width: auto; margin: 0; padding: 0 18px; }
+
 .sys-link { background: #e4f5eb; color: #087b4b; margin-top: 10px; }
 .sys-dark { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .sys-dark .note { display: block; margin: 2px 0 0; }
@@ -1170,9 +1167,8 @@ body.dark .lg-card h1 { color: #4fd08a; }
 body.is-employee .adm-only { display: none !important; }
 .by-tag { display: block; font-size: 11px; color: #71857c; margin-top: 2px; font-weight: normal; }
 .mp-in[readonly] { background: #f1f6f3; color: #71857c; cursor: not-allowed; }
-.tc-total td { background: #e4f5eb; }
+
 body.dark .mp-in[readonly] { background: #122019; color: #86a095; }
-body.dark .tc-total td { background: #1f3a2e; }
 
 /* ===== Role-based visibility fixes ===== */
 .sidebar a[hidden], .bottom-nav a[hidden] { display: none !important; }
@@ -1239,7 +1235,7 @@ body { padding-bottom: calc(100px + env(safe-area-inset-bottom)); }
 .sm-hint:empty { display: none; }
 
 /* Sell Milk: stacked volume fields and the Rate Management shortcut */
-.sm-grid1 { grid-template-columns: 1fr; }
+
 .sm-link-btn { width: 100%; margin-top: 8px; padding: 12px; border: 0; border-radius: 12px; background: #e4f5eb; color: #087b4b; font-weight: bold; font-size: 14px; font-family: inherit; cursor: pointer; }
 body.dark .sm-link-btn { background: #1f3a2e; color: #4fd08a; }
 
@@ -1316,7 +1312,7 @@ body.dark .rp-stats span{color:#9db5aa}
 .sl-acts { white-space: nowrap; }
 .sl-edit { border: 0; background: #e4f5eb; color: #087b4b; border-radius: 8px; padding: 6px 9px; cursor: pointer; font-size: 13px; margin-right: 4px; }
 body.dark .sl-edit { background: #1f3a2e; color: #4fd08a; }
-.sl-pos { color: #087b4b; } .sl-neg { color: #e5484d; }
+ 
 .sl-link { margin-top: 12px; width: 100%; padding: 13px; border: 0; border-radius: 14px; font-weight: bold; font-size: 15px; background: #e4f5eb; color: #087b4b; cursor: pointer; font-family: inherit; }
 .card.sl-click { cursor: pointer; }
 body.dark .sl-table tr.sl-day td { background: #1f3a2e; color: #4fd08a; }
@@ -1339,7 +1335,6 @@ body.dark :focus-visible { outline-color: #4fd08a; }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 input[type=number]::-webkit-outer-spin-button, input[type=number]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 input[type=number] { -moz-appearance: textfield; appearance: textfield; }
-
 
 /* ---------- Sync status ---------- */
 .sync-dot { position: relative; flex: none; width: 34px; height: 34px; border-radius: 50%; border: 1px solid #ffffff80; background: #ffffff20; cursor: pointer; margin-left: auto; margin-right: 8px; padding: 0; }
@@ -1376,7 +1371,6 @@ body.dark .cd-btns button:not(.cd-ok) { background: #24352d; border-color: #2c43
 
 .xl-row { width: 64px; padding: 6px; border: 1.5px solid #cfe3d8; border-radius: 8px; font-size: 14px; text-align: center; }
 body.dark .xl-row { background: #14201b; color: #e6efe9; border-color: #2c4337; }
-
 
 /* ===== Daily / Weekly toggle, daily summary, weekly sheet ===== */
 .view-toggle { display: flex; gap: 8px; margin: 12px 0 }
@@ -1474,25 +1468,16 @@ body.dark .wk-table tr.wk-b-ts td, body.dark .wk-table tr.wk-b-ts td.ev:not(:emp
 .cht-col.today span { color: #075b38; font-weight: 700 }
 .cht-col.today::after { content: ''; position: absolute; inset: 0 -2px -2px; background: #13a66a12; border-radius: 8px; pointer-events: none }
 .panel:has(.cht) { padding-bottom: 54px }
-.top-list { display: grid; gap: 12px }
-.top-row { display: flex; align-items: center; gap: 12px }
-.top-rank { flex: none; width: 28px; height: 28px; border-radius: 50%; background: #e4f5eb; color: #087b4b; font-weight: 700; font-size: 13px; display: flex; align-items: center; justify-content: center }
-.top-row:first-child .top-rank { background: #087b4b; color: #fff }
-.top-body { flex: 1; min-width: 0 }
-.top-name { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; margin-bottom: 5px }
-.top-name b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.top-name span { color: #5b7a6e; font-size: 12px; white-space: nowrap }
-.top-bar { height: 8px; border-radius: 6px; background: #e8f1ec; overflow: hidden }
-.top-bar i { display: block; height: 100%; border-radius: 6px; background: linear-gradient(90deg, #13a66a, #075b38) }
+
 @media (min-width: 800px) { .top-grid { grid-template-columns: 1.1fr 1fr } .stats { grid-template-columns: repeat(4, 1fr) } }
 body.dark .pl-card { background: #16261f; border-color: #2b4a3c }
 body.dark .pl-main h2 { color: #e4f1ea } body.dark .pl-card.gain .pl-main h2 { color: #4fd08a } body.dark .pl-card.loss .pl-main h2 { color: #ff8a80 }
-body.dark .pl-main small, body.dark .pl-main span, body.dark .pl-side small, body.dark .cht-legend, body.dark .cht-col span, body.dark .top-name span { color: #9db5aa }
+body.dark .pl-main small, body.dark .pl-main span, body.dark .pl-side small, body.dark .cht-legend, body.dark .cht-col span{ color: #9db5aa }
 body.dark .pl-side > div { background: #1f3a2e }
 body.dark .pl-note { background: #3a2d16; color: #f0b866; border-color: #5a4624 }
 body.dark .stats .card.gain h2 { color: #4fd08a } body.dark .stats .card.loss h2 { color: #ff8a80 }
 body.dark .cht { border-bottom-color: #2b4a3c } body.dark .cht-bars i b { color: #c9ddd2 } body.dark .cht-col.today span { color: #4fd08a }
-body.dark .top-rank { background: #1f3a2e; color: #4fd08a } body.dark .top-bar { background: #1f3a2e }
+ 
 
 /* ===== Employee deliveries ===== */
 .dlv-who { font-weight: 700; color: #087b4b; margin-bottom: 4px }
@@ -1585,7 +1570,10 @@ body.dark .mp-table tr.mp-aft td.mp-blk { background: repeating-linear-gradient(
 /* Saved Sellers: drag handle to change the order */
 .dg-cell { width: 34px; padding: 0 !important; text-align: center; }
 .dg-h { display: inline-block; width: 34px; line-height: 38px; font-size: 18px; font-weight: 700; color: #087b4b; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+tr.dragging { position: relative; z-index: 5; }
 tr.dragging td { background: #e4f5eb; box-shadow: 0 3px 10px #075b3840; }
+tr.dg-before td { box-shadow: inset 0 3px 0 #087b4b; }
+tr.dg-after td { box-shadow: inset 0 -3px 0 #087b4b; }
 body.dark .dg-h { color: #6fd3a2; }
 body.dark tr.dragging td { background: #1d3a2d; }
 
@@ -1636,7 +1624,6 @@ body.dark tr.mp-sub + tr.mp-sub td.mp-sublbl { color: #8fc4ff; }
 body.dark .mp-table tr.mp-saler td.mp-sale-name { background: #172f46; color: #cfe6ff; }
 body.dark .mp-sale tfoot td { background: #122534; color: #8fc4ff; }
 
-
 /* A box that holds milk from more than one entry (two employees, same customer, same shift) */
 .mp-in.mp-multi { background: #e5d4ff !important; border-color: #8e5cd9 !important; color: #3b1b78; font-weight: 700; }
 .wk-table td.wk-multi { background: #e5d4ff !important; color: #3b1b78 !important; font-weight: 800; box-shadow: inset 0 0 0 2px #8e5cd9; }
@@ -1665,7 +1652,7 @@ body.dark .wk-table tr.wk-sl .wk-sno, body.dark .wk-table tr.wk-sl.wk-b-name .wk
 /* Wide screens (computer / tablet): use the full width instead of leaving empty space on both sides */
 @media (min-width: 900px) {
     .container { max-width: none; padding-left: 28px; padding-right: 28px; }
-    #sellPage, #ratePage, #tsPage, #payPage, #depPage { max-width: 960px; }
+    #sellPage, #ratePage, #tsPage, #payPage { max-width: 960px; }
 }
 
 /* Weekly Sheet: the Rate column is hidden until the small button in its header is pressed */

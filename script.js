@@ -127,13 +127,6 @@ function render() {
     salesRender();
 }
 
-function todayAdvanceDeduction() {
-    if (isEmp()) return 0;
-    const isWeekEnd = new Date().getDay() === 1;
-    if (!isWeekEnd) return 0;
-        return sum(pmData(nowShift() === 'morning' ? 0 : -1).data, d => d.cut);
-}
-
 function renderChart(r) {
     $('#chartTitle').textContent = isEmp() ? '📊 Milk Collected' : '📊 Collected vs Sold';
     const days = [];
@@ -206,7 +199,8 @@ document.addEventListener('click', ev => {
     const el = ev.target.closest('[data-action]');
     if (!el) return;
     ev.preventDefault();
-    actions[el.dataset.action]();
+    const run = actions[el.dataset.action];
+    if (run) run();
 });
 
 /* ---------- Seller / Buyer ---------- */
@@ -215,7 +209,7 @@ function peopleModal(kind) {
     openModal('🛒 Sellers', `
         <label>Name</label><input id="pName" placeholder="Name">
         <label>Row No. <small>(optional, position in the list)</small></label><input id="pRow" type="number" inputmode="numeric" min="1" max="1000" placeholder="e.g. 1">
-        <button class="btn" onclick="addPerson('${kind}')">➕ Save</button>
+        <button class="btn" onclick="addPerson()">➕ Save</button>
         <div id="buyerListBox">${buyerListHtml()}</div>`);
 }
 function buyerRowCheck(raw) {
@@ -225,18 +219,16 @@ function buyerRowCheck(raw) {
     if (!Number.isInteger(n) || n < 1 || n > 1000) return { error: 'Enter a row number between 1 and 1000' };
     return { row: n };
 }
-function addPerson(kind) {
+// Add a seller (buyer of milk) from the Sellers screen
+function addPerson() {
     const name = $('#pName').value.trim();
     if (!name) return toast('Enter a name');
     const p = { id: uid(), name };
-    if (kind === 'buyer') {
-        const r = buyerRowCheck($('#pRow').value);
-        if (r.error) return toast(r.error);
-        p.rowWanted = r.row;
-    }
-    if (kind === 'seller') { p.advance = +$('#pAdv').value || 0; p.weekly = +$('#pWeek').value || 0; db.sellers.push(p); }
-    else { const want = p.rowWanted; delete p.rowWanted; db.buyers.push(p); rowInsert('buyer', p, want); }
-    save(); render(); peopleModal(kind); toast('Saved ✔');
+    const r = buyerRowCheck($('#pRow').value);
+    if (r.error) return toast(r.error);
+    p.rowWanted = r.row;
+    const want = p.rowWanted; delete p.rowWanted; db.buyers.push(p); rowInsert('buyer', p, want);
+    save(); render(); peopleModal('buyer'); toast('Saved ✔');
 }
 function delPerson(kind, id) {
     if (!confirm('Delete this record?')) return;
@@ -246,49 +238,6 @@ function delPerson(kind, id) {
 }
 
 /* ---------- Buy / Sell / Manual entry ---------- */
-function opts(type) {
-    const list = type === 'buy' ? db.sellers : db.buyers;
-    return list.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
-}
-function entryModal(type, manual) {
-    const title = manual ? '✍️ Manual Entry' : type === 'buy' ? '🥛 Buy Milk' : '💵 Sell Milk';
-    const list = type === 'buy' ? db.sellers : db.buyers;
-    if (!manual && !list.length) {
-        return openModal(title, `<p>Please add a ${type === 'buy' ? 'customer' : 'seller'} first.</p>
-        <button class="btn" onclick="actions.${type === 'buy' ? 'seller' : 'buyer'}()">Add ${type === 'buy' ? 'Customer' : 'Seller'}</button>`);
-    }
-    openModal(title, `
-        ${manual ? `<div class="row2"><div><label>Type</label><select id="eType" onchange="swapPeople()"><option value="buy">Buy (from Customer)</option><option value="sell">Sell (to Seller)</option></select></div>
-        <div><label>Date</label><input id="eDate" type="date" value="${todayStr()}"></div></div>` : `<input id="eType" type="hidden" value="${type}">`}
-        <label>${type === 'buy' ? 'Customer' : 'Seller'}</label><select id="ePerson">${opts(type)}</select>
-        <label>Shift</label><select id="eShift"><option value="morning" ${nowShift() === 'morning' ? 'selected' : ''}>🌅 Morning</option><option value="evening" ${nowShift() === 'evening' ? 'selected' : ''}>🌇 Evening</option></select>
-        <div class="row2"><div><label>Milk (Litres)</label><input id="eLit" type="number" step="0.01" oninput="calcEntry()"></div>
-        <div><label>Rate (Rs/L)</label><input id="eRate" type="number" step="0.01" oninput="calcEntry()"></div></div>
-        ${type === 'buy' || manual ? `<div class="row2"><div><label>Fat %</label><input id="eFat" type="number" step="0.1" oninput="autoRate()"></div>
-        <div><label>SNF %</label><input id="eSnf" type="number" step="0.1" oninput="autoRate()"></div></div>
-` : ''}
-        <div class="result" id="eTotal">Total: Rs. 0</div>
-        <button class="btn green" onclick="saveEntry()">✔ Save Entry</button>`);
-}
-function swapPeople() { $('#ePerson').innerHTML = opts($('#eType').value) || '<option value="">-- add one first --</option>'; }
-function autoRate() {
-    const f = $('#eFat').value, s = $('#eSnf').value;
-    if (f && s) { $('#eRate').value = rateFor(f, s).toFixed(2); calcEntry(); }
-}
-function calcEntry() { $('#eTotal').textContent = 'Total: ' + money((+$('#eLit').value || 0) * (+$('#eRate').value || 0)); }
-function saveEntry() {
-    const type = $('#eType').value, personId = $('#ePerson').value;
-    const litres = +$('#eLit').value, rate = +$('#eRate').value;
-    if (!personId) return toast('Select a customer/seller');
-    if (!litres || litres <= 0) return toast('Enter milk litres');
-    db.entries.push({
-        id: uid(), ts: String(Date.now()), type, personId, date: $('#eDate') ? $('#eDate').value : todayStr(),
-        shift: $('#eShift').value, litres, fat: +($('#eFat') && $('#eFat').value) || 0, snf: +($('#eSnf') && $('#eSnf').value) || 0,
-        rate, amount: litres * rate
-    });
-    save(); render(); closeModal(); toast('Entry saved ✔');
-}
-
 /* ---------- Rate list & TS calculator ---------- */
 function rateModal() {
     const snfs = [8, 8.5, 9], fats = [3.5, 4, 4.5, 5, 5.5, 6, 7];
@@ -752,13 +701,12 @@ function buyerListHtml() {
 }
 
 
-// Drag & drop order: hold the ☰ handle, move the seller up or down and release. Row Nos. are updated automatically.
+// Drag & drop order: hold the ☰ handle, move up or down and release. The row follows the finger; the list is
+// re-ordered and renumbered only when you let go (moving rows while dragging would cancel the touch).
 function sellerDragStart(ev) {
     if (isEmp() || (ev.button !== undefined && ev.button > 0)) return;
     ev.preventDefault();
     const handle = ev.currentTarget, row = handle.closest('tr'), body = row.parentNode;
-    try { handle.setPointerCapture(ev.pointerId); } catch (e) { }
-    row.classList.add('dragging');
     let scroller = body;
     while (scroller && scroller !== document.body) {
         const o = getComputedStyle(scroller).overflowY;
@@ -766,17 +714,19 @@ function sellerDragStart(ev) {
         scroller = scroller.parentElement;
     }
     if (!scroller || scroller === document.body) scroller = null;
-    let y = ev.clientY;
+    const scrolled = () => (scroller ? scroller.scrollTop : window.scrollY);
+    const startY = ev.clientY, scroll0 = scrolled();
+    let y = startY, drop = null, before = true;
+    row.classList.add('dragging');
+    const marks = () => body.querySelectorAll('.dg-before,.dg-after').forEach(r => r.classList.remove('dg-before', 'dg-after'));
     const place = () => {
-        for (const r of body.querySelectorAll('tr[data-sid]')) {
-            if (r === row) continue;
-            const b = r.getBoundingClientRect();
-            if (y > b.top && y < b.bottom) {
-                if (y < b.top + b.height / 2) { if (r.previousElementSibling !== row) body.insertBefore(row, r); }
-                else if (r.nextElementSibling !== row) body.insertBefore(row, r.nextSibling);
-                break;
-            }
-        }
+        row.style.transform = `translateY(${y - startY + (scrolled() - scroll0)}px)`;
+        marks(); drop = null;
+        const list = [...body.querySelectorAll('tr[data-sid]')].filter(r => r !== row);
+        if (!list.length) return;
+        for (const r of list) { const b = r.getBoundingClientRect(); if (y < b.top + b.height / 2) { drop = r; before = true; break; } }
+        if (!drop) { drop = list[list.length - 1]; before = false; }
+        drop.classList.add(before ? 'dg-before' : 'dg-after');
     };
     const tick = setInterval(() => {
         const r = scroller ? scroller.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
@@ -784,17 +734,20 @@ function sellerDragStart(ev) {
         else if (y > r.bottom - 60) (scroller || window).scrollBy(0, 12);
         place();
     }, 30);
-    const move = e => { y = e.clientY; place(); };
+    const move = e => { y = e.clientY; if (e.cancelable) e.preventDefault(); place(); };
     const end = () => {
-        clearInterval(tick); row.classList.remove('dragging');
-        handle.removeEventListener('pointermove', move);
-        handle.removeEventListener('pointerup', end);
-        handle.removeEventListener('pointercancel', end);
+        clearInterval(tick);
+        document.removeEventListener('pointermove', move);
+        document.removeEventListener('pointerup', end);
+        document.removeEventListener('pointercancel', end);
+        marks(); row.classList.remove('dragging'); row.style.transform = '';
+        if (drop && drop.parentNode === body) body.insertBefore(row, before ? drop : drop.nextSibling);
         sellerApplyOrder(body);
     };
-    handle.addEventListener('pointermove', move);
-    handle.addEventListener('pointerup', end);
-    handle.addEventListener('pointercancel', end);
+    document.addEventListener('pointermove', move, { passive: false });
+    document.addEventListener('pointerup', end);
+    document.addEventListener('pointercancel', end);
+    place();
 }
 
 // After a drop: the list is renumbered 1..n in the new order (the others move up or down)
@@ -833,12 +786,6 @@ function setErr(id, msg) {
     $('#' + id).classList.add('invalid');
     $('#e' + id.slice(1)).textContent = msg;
 }
-function normalizePhone(raw) {
-    let d = raw.replace(/\D/g, '');
-    if (d.length === 12 && d.startsWith('92')) d = '0' + d.slice(2);
-    return d;
-}
-
 function addSeller(ev) {
     ev.preventDefault();
     const name = $('#sName').value.trim().replace(/\s+/g, ' ');
@@ -1021,10 +968,6 @@ const MSH = { morning: '🌅 Morning', evening: '🌇 Evening' };
 const activeShifts = () => ['morning', 'evening'].filter(s => manual[s]);
 // TS customers are entered from Buy Milk (Fat + LR), so the litres register does not list them
 const manualSellers = () => scopeSellers().filter(s => s.type !== 'ts');
-function weekDays(ds) {
-    const d = parse(ds), dow = (d.getDay() + 6) % 7, s = addDays(d, -dow);
-    return Array.from({ length: 7 }, (_, i) => fmt(addDays(s, i)));
-}
 // The 7-day register follows the Weekly Sheet: Monday evening -> next Monday morning (ws = the Monday the week starts on)
 function manualCols() {
     const act = activeShifts();
@@ -1035,7 +978,7 @@ function manualCols() {
     return cols.filter(c => act.includes(c.s));
 }
 const manualDays = () => [...new Set(manualCols().map(c => c.d))];
-const shortDate = ds => parse(ds).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+const shortDate = ds => !ds ? '' : parse(ds).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
 
 function openManualPage() {
     closeAll(); closeModal();
@@ -1360,7 +1303,6 @@ let smLoaded = false;
 let smRateManual = false; 
 const SM_FIELDS = ['Buyer', 'Volume', 'Fat', 'LR', 'Rate', 'Date', 'Shift'];
 
-const smKey = (d, s) => d + (s === 'morning' ? '0' : '1');
 const smNum = id => { const v = parseFloat($('#' + id).value); return isNaN(v) ? 0 : v; };
 const smR2 = n => Math.round(n * 100) / 100;
 const smTwo = n => smR2(n).toFixed(2);
@@ -2035,7 +1977,7 @@ function empToggle(id) {
 async function addEmployee(ev) {
     ev.preventDefault();
     if (empBusy) return;
-    ['Name', 'Phone', 'User', 'Pass', 'Shift', 'Join', 'Cust'].forEach(empClear);
+    ['Name', 'User', 'Pass', 'Shift', 'Join', 'Cust'].forEach(empClear);
     const name = $('#empName').value.trim().replace(/\s+/g, ' ');
     const username = $('#empUser').value.trim().toLowerCase();
     const pass = $('#empPass').value;
@@ -2105,7 +2047,7 @@ async function empUpdate(ev, id) {
     ev.preventDefault();
     if (empBusy) return;
     const e = empStore().find(x => x.id === id); if (!e) return;
-    ['Name', 'Phone', 'User', 'Pass', 'Shift', 'Join', 'Cust'].forEach(empClear);
+    ['Name', 'User', 'Pass', 'Shift', 'Join', 'Cust'].forEach(empClear);
     const name = $('#empName').value.trim().replace(/\s+/g, ' ');
     const username = $('#empUser').value.trim().toLowerCase();
     const pass = $('#empPass').value;
@@ -2664,8 +2606,6 @@ async function logout() {
 
 
 /* ---------- Change Password ---------- */
-const fmtLogin = iso => (iso ? new Date(iso).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'Never');
-
 function changePwModal() {
     openModal('🔑 Change Password', `
         <form id="cpForm" class="seller-form" onsubmit="return changePw(event)" novalidate>

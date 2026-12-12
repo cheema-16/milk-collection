@@ -651,7 +651,7 @@ function syncModal() {
     const s = cloud.status(), n = cloud.sync.outbox.length, last = cloud.sync.lastOk ? new Date(cloud.sync.lastOk).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'Never';
     openModal('🔄 Sync Status', `
         <div class="sync-box ${s.kind}"><b>${esc(s.text)}</b>
-            <p>Last fully synced: ${esc(last)}<br>Waiting to upload: ${n}<br>Logged in as: ${esc(cloud.username() || '—')}<br>Route: ${esc(CLOUD.url.replace('https://', ''))}<br>App version: v61 (12 Dec)</p></div>
+            <p>Last fully synced: ${esc(last)}<br>Waiting to upload: ${n}<br>Logged in as: ${esc(cloud.username() || '—')}<br>Route: ${esc(CLOUD.url.replace('https://', ''))}<br>App version: v62 (12 Dec)</p></div>
         ${cloud.noDeliveries ? '<p class="note">Trips are not saved online yet: run 006_deliveries.sql in the Supabase SQL Editor.</p>' : ''}
         ${cloud.sync.failed.length ? `<div class="sync-fail"><b>Could not upload</b>${cloud.sync.failed.slice(0, 8).map(f => `<p>${esc(failWhat(f))}<br><small>${esc(failWhy(f))}</small></p>`).join('')}
             <button class="btn" onclick="cloud.retryFailed()">Retry</button>
@@ -677,12 +677,16 @@ cloud.retryFailed = function () { cloud.sync.failed = []; cloud.queueDiff(); per
 /* ----- Background loop ----- */
 /* ----- Chillers & charts: kept in the online table "chillers" (SQL 010) so every phone shows the same list ----- */
 cloud.chSync = async function () {
-    if (!cloud.auth || !navigator.onLine || cloud.noChillers || cloud.chBusy) return;
+    if (cloud.noChillers && Date.now() - cloud.noChillers < 60000) return;   // table missing: look again after a minute
+    if (!cloud.auth || !navigator.onLine) return;
+    if (cloud.chBusy) { cloud.chAgain = true; return; }   // a change came in during a sync: run once more afterwards
     cloud.chBusy = true;
     const J = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } };
     try {
         const admin = cloud.role() === 'admin';
-        const local = J('cheemaChillers', []).filter(c => c && c.id && c.name && c.chart), dels = J('cheemaChillersDel', []), dirty = !!localStorage.getItem('cheemaChillersDirty');
+        const local = J('cheemaChillers', []).filter(c => c && c.id && c.name && c.chart), dirtyTag = localStorage.getItem('cheemaChillersDirty'), dirty = !!dirtyTag;
+        // an id that was deleted and then added again must not be sent twice in one request (the database refuses that)
+        const dels = [...new Set(J('cheemaChillersDel', []))].filter(id => !local.some(c => c.id === id));
         const get = () => fetchAll('/rest/v1/chillers?select=*&order=id');
         let rows = await get();
         // Only the Admin sends changes. The first time (online table empty) the Admin's list is uploaded.
@@ -690,20 +694,26 @@ cloud.chSync = async function () {
             const now = new Date().toISOString();
             const body = local.map(c => ({ id: c.id, data: c, deleted: false, updated_at: now })).concat(dels.map(id => ({ id, data: {}, deleted: true, updated_at: now })));
             if (body.length) { const r = await api('POST', '/rest/v1/chillers?on_conflict=id', body, UPSERT); if (!r.ok) throw r; }
-            localStorage.removeItem('cheemaChillersDirty'); localStorage.removeItem('cheemaChillersDel');
+            // clear only what was really sent: a change made while this was running stays marked for the next round
+            if (localStorage.getItem('cheemaChillersDirty') === dirtyTag) localStorage.removeItem('cheemaChillersDirty');
+            const left = J('cheemaChillersDel', []).filter(id => !dels.includes(id));
+            if (left.length) localStorage.setItem('cheemaChillersDel', JSON.stringify(left)); else localStorage.removeItem('cheemaChillersDel');
             rows = await get();
         }
+        cloud.noChillers = 0; cloud.chStatus = { ok: true, at: Date.now() };
         if (!rows.length) return;                                   // nothing shared yet: keep this phone's list
         const next = rows.filter(r => !r.deleted && r.data && r.data.id).map(r => r.data);
         const key = l => JSON.stringify(l.slice().sort((a, b) => String(a.id).localeCompare(String(b.id))));
-        if (key(next) !== key(local)) {
+        if (!localStorage.getItem('cheemaChillersDirty') && key(next) !== key(J('cheemaChillers', []))) {
             localStorage.setItem('cheemaChillers', JSON.stringify(next));
             if (window.CHILLER_DEFAULTS) localStorage.setItem('cheemaChillersSeeded', JSON.stringify(window.CHILLER_DEFAULTS.map(d => d.id)));
             if (window.chReload) window.chReload();
         }
     } catch (r) {
-        if (r && (r.status === 404 || /chillers|relation|schema cache|does not exist/i.test(String(r.error || '')))) cloud.noChillers = true;   // SQL 010 not run yet
-    } finally { cloud.chBusy = false; }
+        const missing = r && (r.status === 404 || /relation|schema cache|does not exist/i.test(String(r.error || '')));
+        if (missing) cloud.noChillers = Date.now();       // SQL 010 not run yet
+        cloud.chStatus = { ok: false, at: Date.now(), msg: missing ? 'The online table is missing. Run 010_chillers.sql in Supabase.' : (r && r.status === 403) || /row-level|policy|permission/i.test(String(r && r.error || '')) ? 'The database refused this (only the Admin account can save chillers).' : String((r && (r.error || r.message)) || 'Could not reach the online database')};
+    } finally { cloud.chBusy = false; if (cloud.chAgain) { cloud.chAgain = false; setTimeout(cloud.chSync, 50); } }
 };
 
 cloud.start = function () {

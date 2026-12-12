@@ -1727,7 +1727,14 @@ function chLoad() {
     }
 }
 // The Admin's changes go to the online table, so every phone shows the same chillers
-function chShare() { try { localStorage.setItem('cheemaChillersDirty', '1'); } catch (e) { } if (typeof cloud !== 'undefined' && cloud.chSync) cloud.chSync(); }
+function chShare() { try { localStorage.setItem('cheemaChillersDirty', String(Date.now()) + Math.random()); } catch (e) { } if (typeof cloud !== 'undefined' && cloud.chSync) cloud.chSync().then(chCloudLine); }
+const chAdmin = () => !!session && session.role === 'admin';
+// The Record (add button, today's list, weekly record) is for the Admin only
+function chApplyRole() {
+    const a = chAdmin();
+    $('#chAdd').hidden = !a; $('#chToday').hidden = !a; $('#chRecBtn').hidden = !a; $('#chRecWeekBtn').hidden = !a;
+    $('#chAdd').parentElement.style.gridTemplateColumns = a ? '1fr 1fr' : '1fr';
+}
 window.chReload = () => { chLoad(); if (!$('#chillerPage').hidden && !$('#chListView').hidden) chRenderCards(); };
 function chSave() {
     try { localStorage.setItem(CH_KEY, JSON.stringify(chillers)); chShare(); return true; }
@@ -1794,7 +1801,7 @@ function chCompute(final) {
         else { $('#chResult').hidden = true; chTimer = setTimeout(() => chCompute(true), 700); }
         return;
     }
-    add.disabled = false;
+    add.disabled = !chAdmin();
     chShowResult(`<b>Volume: ${Number(r.litres).toLocaleString('en-PK')} Liters</b>${r.warn ? '<div class="ch-warn">⚠ This chart value looks unusual. Please ask the Admin to check the chart.</div>' : ''}`);
 }
 
@@ -1807,6 +1814,7 @@ function chLogSave(a) { try { localStorage.setItem(CHL_KEY, JSON.stringify(a)); 
 const chTime = t => { const m = /^(\d{1,2}):(\d{2})/.exec(t || ''); if (!m) return ''; const h = Number(m[1]); return `${h % 12 || 12}:${m[2]} ${h >= 12 ? 'PM' : 'AM'}`; };
 const chMonday = ds => { const d = parse(ds); return fmt(addDays(d, -((d.getDay() + 6) % 7))); };
 function chLogAdd() {
+    if (!chAdmin()) return;
     const c = chCur && chGet(chCur); if (!c) return;
     const r = chLookup(c, $('#chDeep').value); if (r.err) return toast(r.err);
     const now = new Date(), a = chLogLoad();
@@ -1829,13 +1837,14 @@ function chGroups(list) {
     return Object.keys(g).map(n => `<div class="ch-rec-grp"><div class="gh"><span>🧊 ${esc(n)}</span><span>${g[n].length} ${g[n].length === 1 ? 'dip' : 'dips'} · <b>${r2(sum(g[n], e => e.litres))} L</b></span></div>${g[n].map(chRow).join('')}</div>`).join('');
 }
 function chRenderToday() {
-    const el = $('#chToday'); if (!el) return;
+    const el = $('#chToday'); if (!el || !chAdmin()) return;
     const t = todayStr(), list = chLogLoad().filter(e => e.date === t).sort((a, b) => String(a.time).localeCompare(String(b.time)));
     el.innerHTML = `<h4>📒 Today's Record</h4>` + (list.length ? chGroups(list) : '<p class="ch-note">No dips added today.</p>')
         + `<div class="ch-rec-total"><span>Today's total (${list.length} ${list.length === 1 ? 'dip' : 'dips'})</span><b>${r2(sum(list, e => e.litres))} Liters</b></div>`;
     const b = $('#chRecBtn'); if (b) b.textContent = list.length ? `📒 Record · Today ${r2(sum(list, e => e.litres))} L` : '📒 Record';
 }
 function chRecShow() {
+    if (!chAdmin()) return;
     $('#chListView').hidden = true; $('#chCalcView').hidden = true; $('#chRecView').hidden = false;
     chRecWk = chMonday(todayStr()); chRecRender(); window.scrollTo(0, 0);
 }
@@ -1865,7 +1874,7 @@ function chBack() {
 }
 function openChillerPage() {
     closeAll(); closeModal(); chLoad(); chRenderCards();
-    showPage('chillerPage'); chBack();
+    showPage('chillerPage'); chApplyRole(); chBack();
     $('#chManageBtn').hidden = !(session && session.role === 'admin');
 }
 function initChillerPage() {
@@ -1876,10 +1885,23 @@ function initChillerPage() {
 }
 
 /* ----- Admin: manage chillers, check/correct charts, import from Excel / CSV ----- */
+function chCloudLine() {
+    const el = $('#chCloud'); if (!el) return;
+    const s = cloud.chStatus;
+    el.className = 'ch-sum ' + (s && !s.ok ? 'bad' : s ? 'ok' : '');
+    el.innerHTML = (!s ? '☁ Not synced yet' : s.ok ? '☁ Shared online: all phones get this list' : '⚠ Not shared: ' + esc(s.msg)) + ' <button type="button" class="pill" style="margin-left:6px" onclick="chSyncNow()">🔄 Sync now</button>';
+}
+async function chSyncNow() {
+    if (!navigator.onLine) return toast('Internet is needed');
+    cloud.noChillers = 0; const el = $('#chCloud'); if (el) el.textContent = '☁ Syncing…';
+    try { localStorage.setItem('cheemaChillersDirty', String(Date.now())); } catch (e) { }
+    await cloud.chSync(); chCloudLine(); if (cloud.chStatus && cloud.chStatus.ok) toast('Synced');
+}
 function chManage() {
     if (!session || session.role !== 'admin') return;
     chLoad();
     openModal('🧊 Chillers', `
+        <div id="chCloud" class="ch-sum"></div>
         ${chillers.map(c => {
             const n = chPoints(c).length, bad = Object.keys(chIssues(c).bad).length;
             return `<div class="ch-item"><b>${esc(c.name)}</b>
@@ -1893,7 +1915,8 @@ function chManage() {
         }).join('') || '<p class="note">No chillers yet.</p>'}
         <button class="btn green" onclick="chEdit('')">➕ Add New Chiller</button>
         ${typeof CHILLER_DEFAULTS !== 'undefined' && CHILLER_DEFAULTS.some(d => !chGet(d.id)) ? '<button class="btn ghost" onclick="chRestore()">↩ Bring back the built-in chiller</button>' : ''}
-        <p class="ch-note">Charts are saved on this phone. Open the chart and compare it with the paper chart to check every number.</p>`);
+        <p class="ch-note">Charts are shared online with all phones. Open the chart and compare it with the paper chart to check every number.</p>`);
+    chCloudLine();
 }
 function chImportBox() {
     return `<label>Chart from Excel</label>

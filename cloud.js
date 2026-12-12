@@ -651,7 +651,7 @@ function syncModal() {
     const s = cloud.status(), n = cloud.sync.outbox.length, last = cloud.sync.lastOk ? new Date(cloud.sync.lastOk).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'Never';
     openModal('🔄 Sync Status', `
         <div class="sync-box ${s.kind}"><b>${esc(s.text)}</b>
-            <p>Last fully synced: ${esc(last)}<br>Waiting to upload: ${n}<br>Logged in as: ${esc(cloud.username() || '—')}<br>Route: ${esc(CLOUD.url.replace('https://', ''))}<br>App version: v60 (12 Dec)</p></div>
+            <p>Last fully synced: ${esc(last)}<br>Waiting to upload: ${n}<br>Logged in as: ${esc(cloud.username() || '—')}<br>Route: ${esc(CLOUD.url.replace('https://', ''))}<br>App version: v61 (12 Dec)</p></div>
         ${cloud.noDeliveries ? '<p class="note">Trips are not saved online yet: run 006_deliveries.sql in the Supabase SQL Editor.</p>' : ''}
         ${cloud.sync.failed.length ? `<div class="sync-fail"><b>Could not upload</b>${cloud.sync.failed.slice(0, 8).map(f => `<p>${esc(failWhat(f))}<br><small>${esc(failWhy(f))}</small></p>`).join('')}
             <button class="btn" onclick="cloud.retryFailed()">Retry</button>
@@ -675,15 +675,46 @@ cloud.discardFailed = async function () {
 cloud.retryFailed = function () { cloud.sync.failed = []; cloud.queueDiff(); persistSync(); cloud.syncNow(); };
 
 /* ----- Background loop ----- */
+/* ----- Chillers & charts: kept in the online table "chillers" (SQL 010) so every phone shows the same list ----- */
+cloud.chSync = async function () {
+    if (!cloud.auth || !navigator.onLine || cloud.noChillers || cloud.chBusy) return;
+    cloud.chBusy = true;
+    const J = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } };
+    try {
+        const admin = cloud.role() === 'admin';
+        const local = J('cheemaChillers', []).filter(c => c && c.id && c.name && c.chart), dels = J('cheemaChillersDel', []), dirty = !!localStorage.getItem('cheemaChillersDirty');
+        const get = () => fetchAll('/rest/v1/chillers?select=*&order=id');
+        let rows = await get();
+        // Only the Admin sends changes. The first time (online table empty) the Admin's list is uploaded.
+        if (admin && (dirty || dels.length || (!rows.length && local.length))) {
+            const now = new Date().toISOString();
+            const body = local.map(c => ({ id: c.id, data: c, deleted: false, updated_at: now })).concat(dels.map(id => ({ id, data: {}, deleted: true, updated_at: now })));
+            if (body.length) { const r = await api('POST', '/rest/v1/chillers?on_conflict=id', body, UPSERT); if (!r.ok) throw r; }
+            localStorage.removeItem('cheemaChillersDirty'); localStorage.removeItem('cheemaChillersDel');
+            rows = await get();
+        }
+        if (!rows.length) return;                                   // nothing shared yet: keep this phone's list
+        const next = rows.filter(r => !r.deleted && r.data && r.data.id).map(r => r.data);
+        const key = l => JSON.stringify(l.slice().sort((a, b) => String(a.id).localeCompare(String(b.id))));
+        if (key(next) !== key(local)) {
+            localStorage.setItem('cheemaChillers', JSON.stringify(next));
+            if (window.CHILLER_DEFAULTS) localStorage.setItem('cheemaChillersSeeded', JSON.stringify(window.CHILLER_DEFAULTS.map(d => d.id)));
+            if (window.chReload) window.chReload();
+        }
+    } catch (r) {
+        if (r && (r.status === 404 || /chillers|relation|schema cache|does not exist/i.test(String(r.error || '')))) cloud.noChillers = true;   // SQL 010 not run yet
+    } finally { cloud.chBusy = false; }
+};
+
 cloud.start = function () {
     cloud.paint();
     cloud.sync.failed = [];      // give earlier rejected items another chance (a server rule may have been fixed)
     cloud.queueDiff();
-    cloud.flush().then(() => cloud.pull());
+    cloud.flush().then(() => cloud.pull()).then(() => cloud.chSync());
     if (cloud.timer) return;
     cloud.timer = setInterval(async () => {
         if (!cloud.auth || document.hidden || !navigator.onLine) return;
-        await cloud.flush(); await cloud.pull();
+        await cloud.flush(); await cloud.pull(); await cloud.chSync();
     }, 20000);
 };
 window.addEventListener('online', () => { cloud.paint(); if (cloud.auth) { cloud.flush().then(() => cloud.pull()); } });

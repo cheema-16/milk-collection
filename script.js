@@ -1726,8 +1726,11 @@ function chLoad() {
         }
     }
 }
+// The Admin's changes go to the online table, so every phone shows the same chillers
+function chShare() { try { localStorage.setItem('cheemaChillersDirty', '1'); } catch (e) { } if (typeof cloud !== 'undefined' && cloud.chSync) cloud.chSync(); }
+window.chReload = () => { chLoad(); if (!$('#chillerPage').hidden && !$('#chListView').hidden) chRenderCards(); };
 function chSave() {
-    try { localStorage.setItem(CH_KEY, JSON.stringify(chillers)); return true; }
+    try { localStorage.setItem(CH_KEY, JSON.stringify(chillers)); chShare(); return true; }
     catch (e) { toast('Could not save on this phone'); return false; }
 }
 const chGet = id => chillers.find(c => c.id === id);
@@ -1944,8 +1947,9 @@ function chPickPhoto(input) {
 }
 async function chDelete(id) {
     const c = chGet(id); if (!c) return;
-    if (!(await cloud.ask({ title: 'Delete this chiller?', text: `"${c.name}" and its chart will be removed from this phone.`, ok: 'Delete', cancel: 'Cancel' }))) return;
+    if (!(await cloud.ask({ title: 'Delete this chiller?', text: `"${c.name}" and its chart will be removed from every phone.`, ok: 'Delete', cancel: 'Cancel' }))) return;
     chillers = chillers.filter(x => x.id !== id);
+    try { const d = JSON.parse(localStorage.getItem('cheemaChillersDel')) || []; d.push(id); localStorage.setItem('cheemaChillersDel', JSON.stringify(d)); } catch (e) { }
     if (chSave()) { toast('Deleted'); chManage(); }
 }
 // Put the chart that came with the app back (for a built-in chiller)

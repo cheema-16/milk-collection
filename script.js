@@ -42,7 +42,10 @@ const scopeEntries = list => {
     return list.filter(e => e.type === 'buy' && e.by === session.user);
 };
 const stamp = () => ({ by: session ? session.user : 'admin', byName: session ? session.name : 'Admin' });
-const canEditEntry = e => !isEmp() || (e.by === session.user && e.date === todayStr());
+// Admin option (Edit Employee → "Allow editing previous days"): the employee may also correct the last 3 days
+const empPast = () => isEmp() && !!((cloud.auth && cloud.auth.profile && cloud.auth.profile.edit_past) || (curEmp() || {}).editPast);
+const dayOk = d => d === todayStr() || (empPast() && d < todayStr() && d >= fmt(addDays(new Date(), -3)));
+const canEditEntry = e => !isEmp() || (e.by === session.user && dayOk(e.date));
 
 function toast(msg) {
     const t = $('#toast'); t.textContent = msg; t.classList.add('show');
@@ -158,10 +161,11 @@ function renderEntries() {
     const stamp = e => e.date + ' ' + String(e.time || '').padStart(5, '0') + ' ' + String(e.ts || '').padStart(15, '0');
     const rows = liveList(scopeEntries(db.entries)).slice().sort((a, b) => stamp(b).localeCompare(stamp(a)))
         .filter(e => !q || personName(e).toLowerCase().includes(q)).slice(0, 20);
+    const tLbl = t => { const m = /^(\d{1,2}):(\d{2})/.exec(t || ''); if (!m) return ''; const h = Number(m[1]); return `${h % 12 || 12}:${m[2]} ${h >= 12 ? 'PM' : 'AM'}`; };
     const dLbl = d => { const p = parse(d); return p ? p.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }) : d; };
     const sLbl = { morning: '🌅 Morning', afternoon: '☀️ Afternoon', evening: '🌇 Evening' };
     $('#entriesBody').innerHTML = rows.length ? rows.map(e => `
-        <tr><td>${dLbl(e.date)}</td><td>${esc(personName(e))}${isEmp() ? (e.by === 'admin' ? '<small class="by-tag">by Admin</small>' : '') : (e.by && e.by !== 'admin' ? `<small class="by-tag">by ${esc(e.byName || e.by)}</small>` : '')}</td>
+        <tr><td>${dLbl(e.date)}${tLbl(e.time) ? `<small class="by-tag">${tLbl(e.time)}</small>` : ''}</td><td>${esc(personName(e))}${isEmp() ? (e.by === 'admin' ? '<small class="by-tag">by Admin</small>' : '') : (e.by && e.by !== 'admin' ? `<small class="by-tag">by ${esc(e.byName || e.by)}</small>` : '')}</td>
         <td class="adm-only"><span class="badge ${e.type}">${e.type === 'buy' ? 'Buy' : 'Sell'}</span></td>
         <td>${sLbl[e.shift] || e.shift || ''}</td><td>${lit(e.litres)}</td><td class="adm-only">${money(entryAmount(e))}</td>
         <td>${canEditEntry(e) ? `<button class="del" title="Delete entry" onclick="delEntry('${e.id}')">✕</button>` : ''}</td></tr>`).join('')
@@ -171,7 +175,7 @@ function renderEntries() {
 function delEntry(id) {
     const en = db.entries.find(e => e.id === id);
     if (!en) return;
-    if (!canEditEntry(en)) return toast('You can only delete your own entries from today');
+    if (!canEditEntry(en)) return toast(empPast() ? 'You can only delete your own entries from the last 3 days' : 'You can only delete your own entries from today');
     if (!confirm('Delete this entry?')) return;
     db.entries = db.entries.filter(e => e.id !== id); save(); render(); toast('Entry deleted');
 }
@@ -572,9 +576,29 @@ function systemModal() {
             <div><b>🌙 Dark Mode</b></div>
             <button class="sys-switch" id="darkSwitch" role="switch" aria-checked="${!!db.dark}" aria-label="Dark mode" onclick="toggleDark()"><i></i></button>
         </div>
+        ${admin ? `<div class="sys-box sys-dark">
+            <div><b>✏️ Employees can edit old entries</b><br><small>ON: employees can correct their own entries of the last 3 days. OFF (recommended): today only, old data stays safe.</small></div>
+            <button class="sys-switch" id="pastSwitch" role="switch" aria-checked="${empPastAll()}" aria-label="Employees can edit old entries" onclick="togglePast()"><i></i></button>
+        </div>` : ''}
         <button class="btn sys-link" onclick="changePwModal()">🔑 Change Password</button>
         ${admin ? `<button class="btn red" onclick="clearAll()">🗑️ Delete all data</button>
         <p class="note">Entries: ${db.entries.length} · Customers: ${db.sellers.length} · Sellers: ${db.buyers.length}</p>` : ''}`);
+}
+// Admin switch (System): lets ALL employees edit their own entries of the last 3 days. Stored on each employee's profile, so every phone gets it.
+const empPastAll = () => { const l = db.employees || []; return l.length > 0 && l.every(e => e.editPast); };
+let pastBusy = false;
+async function togglePast() {
+    if (pastBusy) return;
+    if (!navigator.onLine) return toast('Internet is needed to change this option');
+    const to = !empPastAll();
+    pastBusy = true;
+    try {
+        await cloud.emp.setEditPast(to);
+        const b = $('#pastSwitch'); if (b) b.setAttribute('aria-checked', empPastAll());
+        toast(to ? 'ON: employees can edit the last 3 days' : 'OFF: employees can edit today only');
+    } catch (err) {
+        toast(err.message || 'Could not change the option');
+    } finally { pastBusy = false; }
 }
 function applyDark() { document.body.classList.toggle('dark', !!db.dark); }
 function toggleDark() {
@@ -1028,6 +1052,16 @@ const multiCell = (pid, d, s) => {
     const m = cellEntries(pid, d, s).filter(e => e.by && e.by !== 'admin' && !e.ovr && Number(e.litres) > 0);
     return new Set(m.map(e => e.by)).size > 1 ? m.map(e => `${e.byName || e.by} ${Math.round(e.litres * 100) / 100} L`).join(' + ') : null;
 };
+// Admin / counter: orange when the Admin changed what an employee wrote in this box (his own figure replaces theirs).
+// A box the employees left empty, or where the Admin's figure is the same as theirs, is never marked.
+const adminChange = (pid, d, s) => {
+    if (isEmp() && !isCounter()) return null;
+    const me = session ? session.user : 'admin', all = cellEntriesAll(pid, d, s);
+    const ov = all.filter(e => e.ovr), emp = all.filter(e => !e.ovr && e.by !== me);
+    if (!ov.length || !emp.length) return null;
+    const a = Math.round(sum(emp, e => e.litres) * 100) / 100, b = Math.round(sum(ov, e => e.litres) * 100) / 100;
+    return a === b ? null : `Employee wrote ${a} L, changed to ${b} L`;
+};
 function cellValue(pid, d, s) {
     const m = cellEntries(pid, d, s);
     return m.length ? String(Math.round(sum(m, e => e.litres) * 100) / 100) : '';
@@ -1035,7 +1069,7 @@ function cellValue(pid, d, s) {
 const colShifts = s => s === 'evening' ? ['evening', 'afternoon'] : [s];
 const sumCell = (d, s, ts) => sum(liveList(db.entries).filter(e => e.type === 'buy' && e.date === d && colShifts(s).includes(e.shift) && inScope(e.personId) && visE(e) && isTsSeller(e.personId) === !!ts), e => e.litres);
 // Employees may edit only today's entries, for their own shift and assigned customers
-const canEditCell = (pid, d, s) => !isEmp() || (d === todayStr() && empShifts().includes(s) && inScope(pid));
+const canEditCell = (pid, d, s) => !isEmp() || (dayOk(d) && empShifts().includes(s) && inScope(pid));
 
 function cleanNum(s) {
     let t = s.replace(/[^0-9.]/g, '');
@@ -1111,8 +1145,8 @@ function saveCell(pid, date, shift, raw, fromSheet) {
 function cellInput(pid, d, s, kind) {
     kind = kind || 'lit';
     const v = kind === 'lit' ? cellValue(pid, d, s) : (() => { const m = cellEntries(pid, d, s); return m.length ? wkNumOrEmpty(m[0][kind]) : ''; })();
-    const mc = kind === 'lit' ? multiCell(pid, d, s) : null;
-    return `<input class="mp-in${mc ? ' mp-multi' : ''}"${mc ? ` title="${esc(mc)}"` : ''} inputmode="decimal" enterkeyhint="next" autocomplete="off" placeholder="—" value="${v}" ${canEditCell(pid, d, s) ? '' : 'readonly tabindex="-1"'}
+    const ch = kind === 'lit' ? adminChange(pid, d, s) : null, mc = ch ? null : (kind === 'lit' ? multiCell(pid, d, s) : null);
+    return `<input class="mp-in${ch ? ' mp-chg' : mc ? ' mp-multi' : ''}"${ch || mc ? ` title="${esc(ch || mc)}"` : ''} inputmode="decimal" enterkeyhint="next" autocomplete="off" placeholder="—" value="${v}" ${canEditCell(pid, d, s) ? '' : 'readonly tabindex="-1"'}
         data-pid="${pid}" data-date="${d}" data-shift="${s}" data-kind="${kind}" data-col="${s === 'afternoon' ? 'evening' : s}" oninput="onCellInput(this)" onchange="onCellChange(this)" onfocus="this.select()">`;
 }
 // Keyboard "Next / Enter": save this cell and jump to the next customer in the same column
@@ -1242,12 +1276,12 @@ function renderManual() {
     // normal customers
     const normalRows = sellers.map((p, i) => {
         let h = `<tr>${sn(i + 1)}${nameTd(esc(p.name))}${cells(p, 'lit')}${tail(p)}</tr>`;
-        if (hasAft(p)) h += `<tr class="mp-aft">${sn('')}${nameTd(esc(p.name) + ' · Afternoon', 'mp-aftname')}${cells(p, 'lit', true)}${week ? '<td></td>' : ''}</tr>`;
+        if (hasAft(p)) h += `<tr class="mp-aft">${sn('')}${nameTd(esc(p.name) + ' · دوپہر', 'mp-aftname')}${cells(p, 'lit', true)}${week ? '<td></td>' : ''}</tr>`;
         return h;
     }).join('');
     // TS customers: litres + Fat + LR for every shift
     const tsRows = tsList.map((p, i) => {
-        const set = aft => `<tr class="${aft ? 'mp-aft' : 'mp-tsn'}">${sn(aft ? '' : sellers.length + i + 1)}${nameTd(esc(p.name) + (aft ? ' · Afternoon' : ''), aft ? 'mp-aftname' : '')}${cells(p, 'lit', aft)}${week ? (aft ? '<td></td>' : rowTot(p)) : ''}</tr>
+        const set = aft => `<tr class="${aft ? 'mp-aft' : 'mp-tsn'}">${sn(aft ? '' : sellers.length + i + 1)}${nameTd(esc(p.name) + (aft ? ' · دوپہر' : ''), aft ? 'mp-aftname' : '')}${cells(p, 'lit', aft)}${week ? (aft ? '<td></td>' : rowTot(p)) : ''}</tr>
             <tr class="mp-sub">${sn('')}${nameTd('Fat', 'mp-sublbl')}${cells(p, 'fat', aft)}${week ? '<td></td>' : ''}</tr>
             <tr class="mp-sub">${sn('')}${nameTd('LR', 'mp-sublbl')}${cells(p, 'lr', aft)}${week ? '<td></td>' : ''}</tr>`;
         return set(false) + (hasAft(p) ? set(true) : '');
@@ -1291,7 +1325,7 @@ function renderManual() {
                 <button class="${manual.evening ? 'on' : ''}" onclick="manualShift('evening')">🌇 Evening</button>
             </div>
             <div class="mp-status" id="mpStatus">Auto-save is on</div>
-            ${isEmp() ? '<div class="mp-status">You can edit today\'s entries for your own shift. Other days are view-only.</div>' : ''}
+            ${isEmp() ? `<div class="mp-status">${empPast() ? 'You can edit your own shift entries for today and the last 3 days. Older days are view-only.' : 'You can edit today\'s entries for your own shift. Other days are view-only.'}</div>` : ''}
         </div>
         <div class="mp-card">${table}</div>`;
     updateManualTotals();
@@ -1674,14 +1708,23 @@ function initTsPage() {
 /* ---------- Chiller Liter Calculator ---------- */
 // Charts live in chiller-data.js (built in) and in this phone's storage (added or corrected by the Admin).
 // chiller = { id, name, capacity, chart: { rowStart: [10 litre values for digits 0..9] } }
-const CH_KEY = 'cheemaChillers', CH_SEL = 'cheemaChillerSel';
+const CH_KEY = 'cheemaChillers', CH_SEEDED = 'cheemaChillersSeeded';
 let chillers = [];
 const chBuiltIn = id => typeof CHILLER_DEFAULTS !== 'undefined' && CHILLER_DEFAULTS.some(c => c.id === id);
 function chLoad() {
-    let saved = [];
+    let saved = [], seeded = null;
     try { saved = JSON.parse(localStorage.getItem(CH_KEY)) || []; } catch (e) { }
+    try { seeded = JSON.parse(localStorage.getItem(CH_SEEDED)); } catch (e) { }
     chillers = saved.filter(c => c && c.id && c.name && c.chart);
-    if (typeof CHILLER_DEFAULTS !== 'undefined') CHILLER_DEFAULTS.forEach(d => { if (!chillers.some(c => c.id === d.id)) chillers.push(JSON.parse(JSON.stringify(d))); });
+    // The built-in chillers are added once. After that they are normal chillers: the Admin can edit or delete them.
+    if (typeof CHILLER_DEFAULTS !== 'undefined') {
+        const done = Array.isArray(seeded) ? seeded : [];
+        const fresh = CHILLER_DEFAULTS.filter(d => !done.includes(d.id) && !chillers.some(c => c.id === d.id));
+        fresh.forEach(d => chillers.push(JSON.parse(JSON.stringify(d))));
+        if (fresh.length || !Array.isArray(seeded)) {
+            try { localStorage.setItem(CH_SEEDED, JSON.stringify(CHILLER_DEFAULTS.map(d => d.id))); localStorage.setItem(CH_KEY, JSON.stringify(chillers)); } catch (e) { }
+        }
+    }
 }
 function chSave() {
     try { localStorage.setItem(CH_KEY, JSON.stringify(chillers)); return true; }
@@ -1724,34 +1767,109 @@ function chLookup(c, raw) {
     return { litres: v, warn: !!chIssues(c).bad[r] };
 }
 
-function chFillSelect() {
-    const sel = $('#chSel'); if (!sel) return;
-    const keep = sel.value || localStorage.getItem(CH_SEL);
-    sel.innerHTML = chillers.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
-    if (keep && chGet(keep)) sel.value = keep;
+const chPhoto = c => c.photo || ((typeof CHILLER_DEFAULTS !== 'undefined' && (CHILLER_DEFAULTS.find(d => d.id === c.id) || {}).photo) || '');
+let chCur = null, chTimer = 0;
+function chRenderCards() {
+    $('#chCards').innerHTML = chillers.map(c => {
+        const p = chPhoto(c);
+        return `<button type="button" class="ch-card" onclick="chOpen('${c.id}')"${p ? ` style="background-image:url('${esc(p)}')"` : ''}>
+            ${p ? '' : '<span class="ch-ph">🧊</span>'}<span class="ch-name">${esc(c.name)}</span></button>`;
+    }).join('') || '<p class="note">No chillers yet.</p>';
 }
 function chShowResult(html, bad) {
     const el = $('#chResult'); el.className = 'ch-result' + (bad ? ' bad' : ''); el.innerHTML = html; el.hidden = false;
 }
-function chCompute() {
-    const c = chGet($('#chSel').value);
-    if (!c) return chShowResult('<b>Select a chiller</b>', true);
-    const r = chLookup(c, $('#chDeep').value);
-    if (r.err) return chShowResult(`<b>${esc(r.err)}</b>`, true);
+// Runs while typing: the litres appear as soon as the reading matches the chart (no OK button)
+function chCompute(final) {
+    clearTimeout(chTimer);
+    const c = chCur && chGet(chCur), v = $('#chDeep').value, add = $('#chAdd');
+    add.disabled = true;
+    if (!c || !v) { $('#chResult').hidden = true; return; }
+    const r = chLookup(c, v);
+    if (r.err) {
+        if (final) chShowResult(`<b>${esc(r.err)}</b>`, true);
+        else { $('#chResult').hidden = true; chTimer = setTimeout(() => chCompute(true), 700); }
+        return;
+    }
+    add.disabled = false;
     chShowResult(`<b>Volume: ${Number(r.litres).toLocaleString('en-PK')} Liters</b>${r.warn ? '<div class="ch-warn">⚠ This chart value looks unusual. Please ask the Admin to check the chart.</div>' : ''}`);
 }
-function openChillerPage() {
-    closeAll(); closeModal(); chLoad(); chFillSelect();
-    showPage('chillerPage');
-    $('#chDeep').value = ''; $('#chResult').hidden = true;
-    $('#chManageBtn').hidden = !(session && session.role === 'admin');
+
+/* ----- Record: every dip that is added is kept, with a total of the litres for the day and the week ----- */
+const CHL_KEY = 'cheemaChillerLog';
+let chRecWk = '';                                   // Monday of the week shown in the record
+const r2 = n => Math.round(n * 100) / 100;
+function chLogLoad() { try { const a = JSON.parse(localStorage.getItem(CHL_KEY)); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
+function chLogSave(a) { try { localStorage.setItem(CHL_KEY, JSON.stringify(a)); return true; } catch (e) { toast('Could not save on this phone'); return false; } }
+const chTime = t => { const m = /^(\d{1,2}):(\d{2})/.exec(t || ''); if (!m) return ''; const h = Number(m[1]); return `${h % 12 || 12}:${m[2]} ${h >= 12 ? 'PM' : 'AM'}`; };
+const chMonday = ds => { const d = parse(ds); return fmt(addDays(d, -((d.getDay() + 6) % 7))); };
+function chLogAdd() {
+    const c = chCur && chGet(chCur); if (!c) return;
+    const r = chLookup(c, $('#chDeep').value); if (r.err) return toast(r.err);
+    const now = new Date(), a = chLogLoad();
+    a.push({ id: uid(), date: fmt(now), time: `${pad(now.getHours())}:${pad(now.getMinutes())}`, cid: c.id, cname: c.name, reading: Number($('#chDeep').value), litres: r.litres, by: session ? session.user : '' });
+    if (!chLogSave(a)) return;
+    toast(`Added ${r.litres} L to today's record`);
+    $('#chDeep').value = ''; $('#chResult').hidden = true; $('#chAdd').disabled = true;
+    chRenderToday(); $('#chDeep').focus();
+}
+const chCanDel = e => session && (session.role === 'admin' || (e.by === session.user && e.date === todayStr()));
+async function chLogDel(id) {
+    const a = chLogLoad(), e = a.find(x => x.id === id); if (!e || !chCanDel(e)) return;
+    if (!(await cloud.ask({ title: 'Delete this record?', text: `${e.cname} · reading ${e.reading} · ${e.litres} L`, ok: 'Delete', cancel: 'Cancel' }))) return;
+    if (chLogSave(a.filter(x => x.id !== id))) { toast('Deleted'); chRenderToday(); if (!$('#chRecView').hidden) chRecRender(); }
+}
+const chRow = e => `<div class="ch-rec-row"><span class="t">${chTime(e.time)}</span><span class="n">Dip: <b class="dp">${e.reading}</b></span><b>${r2(e.litres)} L</b>${chCanDel(e) ? `<button type="button" class="x" title="Delete" onclick="chLogDel('${e.id}')">✕</button>` : '<i></i>'}</div>`;
+// entries grouped by chiller: each chiller shows its dips and its own litres total
+function chGroups(list) {
+    const g = {}; list.forEach(e => (g[e.cname] = g[e.cname] || []).push(e));
+    return Object.keys(g).map(n => `<div class="ch-rec-grp"><div class="gh"><span>🧊 ${esc(n)}</span><span>${g[n].length} ${g[n].length === 1 ? 'dip' : 'dips'} · <b>${r2(sum(g[n], e => e.litres))} L</b></span></div>${g[n].map(chRow).join('')}</div>`).join('');
+}
+function chRenderToday() {
+    const el = $('#chToday'); if (!el) return;
+    const t = todayStr(), list = chLogLoad().filter(e => e.date === t).sort((a, b) => String(a.time).localeCompare(String(b.time)));
+    el.innerHTML = `<h4>📒 Today's Record</h4>` + (list.length ? chGroups(list) : '<p class="ch-note">No dips added today.</p>')
+        + `<div class="ch-rec-total"><span>Today's total (${list.length} ${list.length === 1 ? 'dip' : 'dips'})</span><b>${r2(sum(list, e => e.litres))} Liters</b></div>`;
+    const b = $('#chRecBtn'); if (b) b.textContent = list.length ? `📒 Record · Today ${r2(sum(list, e => e.litres))} L` : '📒 Record';
+}
+function chRecShow() {
+    $('#chListView').hidden = true; $('#chCalcView').hidden = true; $('#chRecView').hidden = false;
+    chRecWk = chMonday(todayStr()); chRecRender(); window.scrollTo(0, 0);
+}
+function chRecMove(n) { chRecWk = n === 0 ? chMonday(todayStr()) : fmt(addDays(parse(chRecWk), 7 * n)); chRecRender(); }
+function chRecRender() {
+    const days = Array.from({ length: 7 }, (_, i) => fmt(addDays(parse(chRecWk), i))), all = chLogLoad();
+    const week = all.filter(e => e.date >= days[0] && e.date <= days[6]);
+    $('#chRecLabel').textContent = `Monday ${longDate(parse(days[0]))} – Sunday ${longDate(parse(days[6]))}`;
+    const dl = d => parse(d).toLocaleDateString('en-GB', { weekday: 'long', day: '2-digit', month: 'short' });
+    $('#chRecBody').innerHTML = `<section class="wk-sum"><div><small>Week total</small><b>${r2(sum(week, e => e.litres))} L</b></div><div><small>Dips added</small><b>${week.length}</b></div></section>`
+        + days.map(d => {
+            const list = week.filter(e => e.date === d).sort((a, b) => String(a.time).localeCompare(String(b.time)));
+            return `<section class="sm-card ch-rec"><h4>${dl(d)}${d === todayStr() ? ' · Today' : ''}<span>${list.length ? r2(sum(list, e => e.litres)) + ' L' : '—'}</span></h4>${chGroups(list)}</section>`;
+        }).join('');
+}
+
+function chOpen(id) {
+    const c = chGet(id); if (!c) return;
+    chCur = id; $('#chTitle').textContent = c.name;
+    $('#chListView').hidden = true; $('#chCalcView').hidden = false;
+    $('#chDeep').value = ''; $('#chResult').hidden = true; $('#chAdd').disabled = true; chRenderToday();
     $('#chDeep').focus(); window.scrollTo(0, 0);
 }
+function chBack() {
+    chCur = null; clearTimeout(chTimer);
+    $('#chCalcView').hidden = true; $('#chRecView').hidden = true; $('#chListView').hidden = false; chRenderToday(); window.scrollTo(0, 0);
+}
+function openChillerPage() {
+    closeAll(); closeModal(); chLoad(); chRenderCards();
+    showPage('chillerPage'); chBack();
+    $('#chManageBtn').hidden = !(session && session.role === 'admin');
+}
 function initChillerPage() {
-    $('#chForm').addEventListener('submit', ev => { ev.preventDefault(); chCompute(); });
-    $('#chDeep').addEventListener('input', ev => { ev.target.value = ev.target.value.replace(/\D/g, '').slice(0, 4); $('#chResult').hidden = true; });
-    $('#chSel').addEventListener('change', () => { try { localStorage.setItem(CH_SEL, $('#chSel').value); } catch (e) { } $('#chResult').hidden = true; $('#chDeep').focus(); });
-    $('#chClear').addEventListener('click', () => { $('#chDeep').value = ''; $('#chResult').hidden = true; $('#chDeep').focus(); });
+    $('#chForm').addEventListener('submit', ev => { ev.preventDefault(); chCompute(true); });
+    $('#chDeep').addEventListener('input', ev => { ev.target.value = ev.target.value.replace(/\D/g, '').slice(0, 4); chCompute(false); });
+    $('#chClear').addEventListener('click', () => { $('#chDeep').value = ''; $('#chResult').hidden = true; $('#chAdd').disabled = true; $('#chDeep').focus(); });
+    $('#chAdd').addEventListener('click', chLogAdd);
 }
 
 /* ----- Admin: manage chillers, check/correct charts, import from Excel / CSV ----- */
@@ -1766,10 +1884,12 @@ function chManage() {
                 <div class="ch-btns">
                     <button onclick="chGrid('${c.id}')">🔍 Check / Edit chart</button>
                     <button onclick="chEdit('${c.id}')">✏️ Details / New chart</button>
-                    ${chBuiltIn(c.id) ? `<button class="red" onclick="chReset('${c.id}')">↩ Original chart</button>` : `<button class="red" onclick="chDelete('${c.id}')">🗑 Delete</button>`}
+                    ${chBuiltIn(c.id) ? `<button onclick="chReset('${c.id}')">↩ Original chart</button>` : ''}
+                    <button class="red" onclick="chDelete('${c.id}')">🗑 Delete</button>
                 </div></div>`;
         }).join('') || '<p class="note">No chillers yet.</p>'}
         <button class="btn green" onclick="chEdit('')">➕ Add New Chiller</button>
+        ${typeof CHILLER_DEFAULTS !== 'undefined' && CHILLER_DEFAULTS.some(d => !chGet(d.id)) ? '<button class="btn ghost" onclick="chRestore()">↩ Bring back the built-in chiller</button>' : ''}
         <p class="ch-note">Charts are saved on this phone. Open the chart and compare it with the paper chart to check every number.</p>`);
 }
 function chImportBox() {
@@ -1780,13 +1900,17 @@ function chImportBox() {
         <div id="chInfo" class="ch-sum"></div>
         <p class="ch-note">Excel layout: first column = row start (20, 30, 40 …), then 10 columns for digits 0 to 9 with the litres.<br>Or two columns: reading, litres. Keep blank cells blank.</p>`;
 }
+let chPhotoNew = null;
 function chEdit(id) {
+    chPhotoNew = null;
     const c = id ? chGet(id) : null;
     openModal(c ? '✏️ Chiller Details' : '➕ New Chiller', `
         <label>Chiller name</label>
         <input id="chName" type="text" maxlength="40" placeholder="e.g. Pak Cool 1000 Liter" value="${c ? esc(c.name) : ''}">
         <label>Capacity (litres)</label>
         <input id="chCap" type="text" inputmode="numeric" maxlength="6" placeholder="1000" value="${c ? Number(c.capacity) || '' : ''}">
+        <label>Photo (optional)</label>
+        <input type="file" id="chPhotoFile" accept="image/*" onchange="chPickPhoto(this)">
         ${c ? '<p class="ch-note">To replace the chart, choose an Excel file or paste below. Leave empty to keep the current chart.</p>' : ''}
         ${chImportBox()}
         <button class="btn green" id="chSaveBtn" onclick="chSaveEdit('${id || ''}')">💾 Save</button>
@@ -1802,19 +1926,41 @@ async function chSaveEdit(id) {
     if (id && p && !(await cloud.ask({ title: 'Replace the chart?', text: `The old chart of this chiller will be replaced by ${p.n} new values.`, ok: 'Replace', cancel: 'Cancel' }))) return;
     let c = id ? chGet(id) : null;
     if (!c) { c = { id: 'ch' + uid(), name, capacity: cap, chart: {} }; chillers.push(c); }
-    c.name = name; c.capacity = cap; if (p) c.chart = p.chart;
+    c.name = name; c.capacity = cap; if (p) c.chart = p.chart; if (chPhotoNew) c.photo = chPhotoNew;
     if (chSave()) { toast('Saved'); chManage(); }
 }
+// Shrink the chosen photo so it is small enough to keep on the phone
+function chPickPhoto(input) {
+    const f = input.files && input.files[0]; if (!f) return;
+    const img = new Image(), url = URL.createObjectURL(f);
+    img.onload = () => {
+        const k = Math.min(1, 800 / Math.max(img.width, img.height)), cv = document.createElement('canvas');
+        cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
+        cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+        chPhotoNew = cv.toDataURL('image/jpeg', 0.75); URL.revokeObjectURL(url); toast('Photo ready. Press Save.');
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); toast('Could not read this photo'); };
+    img.src = url;
+}
 async function chDelete(id) {
-    const c = chGet(id); if (!c || chBuiltIn(id)) return;
+    const c = chGet(id); if (!c) return;
     if (!(await cloud.ask({ title: 'Delete this chiller?', text: `"${c.name}" and its chart will be removed from this phone.`, ok: 'Delete', cancel: 'Cancel' }))) return;
     chillers = chillers.filter(x => x.id !== id);
     if (chSave()) { toast('Deleted'); chManage(); }
 }
+// Put the chart that came with the app back (for a built-in chiller)
 async function chReset(id) {
+    const d = typeof CHILLER_DEFAULTS !== 'undefined' && CHILLER_DEFAULTS.find(x => x.id === id), i = chillers.findIndex(x => x.id === id);
+    if (!d || i < 0) return;
     if (!(await cloud.ask({ title: 'Go back to the original chart?', text: 'Your corrections to this chart will be removed and the chart that came with the app is used again.', ok: 'Reset', cancel: 'Cancel' }))) return;
-    chillers = chillers.filter(x => x.id !== id); chLoad();
+    chillers[i] = JSON.parse(JSON.stringify(d));
     if (chSave()) { toast('Original chart restored'); chManage(); }
+}
+// Bring back a built-in chiller that was deleted
+function chRestore() {
+    if (typeof CHILLER_DEFAULTS === 'undefined') return;
+    CHILLER_DEFAULTS.forEach(d => { if (!chGet(d.id)) chillers.push(JSON.parse(JSON.stringify(d))); });
+    if (chSave()) { toast('Built-in chiller restored'); chManage(); }
 }
 
 // Check / correct the chart cell by cell, laid out like the paper chart
@@ -2263,7 +2409,7 @@ async function addEmployee(ev) {
 
     empBusy = true; $('#empSave').disabled = true;
     try {
-        await cloud.emp.create({ name, username, password: pass, shift, joined, status, customers, counter });
+        await cloud.emp.create({ name, username, password: pass, shift, joined, status, customers, counter, editPast: empPastAll() });
         empModal(); toast(`${name} added ✔`);
     } catch (err) {
         toast(err.message || 'Could not save the employee');
@@ -2746,12 +2892,12 @@ const LG_LOGO = '<svg viewBox="0 0 24 24" width="38" height="38" fill="none" str
                 <button type="button" data-lgmode="employee" role="tab">Employee</button>
             </div>
 
-            <form id="lgForm" novalidate autocomplete="off">
+            <form id="lgForm" method="post" action="#" novalidate>
                 <div class="lg-field"><label for="lgUser">Username</label>
-                    <input id="lgUser" placeholder="Enter your username" autocapitalize="none" autocomplete="username">
+                    <input id="lgUser" name="username" type="text" placeholder="Enter your username" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="username">
                     <small class="lg-err" id="lgErrUser"></small></div>
                 <div class="lg-field"><label for="lgPass" id="lgPassLbl">Password</label>
-                    <div class="lg-pw"><input id="lgPass" type="password" placeholder="Enter your password" autocomplete="current-password">
+                    <div class="lg-pw"><input id="lgPass" name="password" type="password" placeholder="Enter your password" autocomplete="current-password">
                     <button type="button" id="lgEye" aria-label="Show password">${LG_EYE.show}</button></div>
                     <small class="lg-err" id="lgErrPass"></small></div>
                 <div class="lg-field" id="lgConfWrap" hidden><label for="lgConf">Confirm password</label>
@@ -2833,6 +2979,8 @@ async function lgSubmit(ev) {
         else { const msg = await cloud.begin(a); if (msg) { $('#lgErrForm').textContent = msg; return; } }
         const who = cloud.whoami(a);
         writeSession(who, $('#lgRemember').checked);
+        // lets Chrome on the phone offer to save / fill the username and password next time
+        try { if (!offline && window.PasswordCredential && navigator.credentials) navigator.credentials.store(new PasswordCredential({ id: user, password: pass, name: who.name })); } catch (e) { }
         enterApp(who);
     } catch (e) {
         $('#lgErrForm').textContent = 'Could not log in. Please try again.';
@@ -3026,6 +3174,12 @@ function wkRender() {
     const { zeroCells, start, sellers, grid, amt, rate, aGrid, tsSellers, taGrid, taFat, taLr, taTs, tGrid, tAmt, tRate, tFat, tLr, tTs, blocks, drops } = wkData();
     const end = addDays(start, 7);
     $('#wkLabel').textContent = `Monday evening – Monday morning · ${longDate(start)} – ${longDate(end)}`;
+    // Colour guide above the table: what each colour in the boxes means (the orange and purple boxes are only seen by the Admin / counter)
+    const adminView = !isEmp() || isCounter();
+    $('#wkLegend').innerHTML = '<b>Colour guide</b>' + [
+        ['lg-ev', 'Evening box'], ['lg-mo', 'Morning box'], ['lg-blk', 'Not used (afternoon milk goes in the Evening box)'],
+        ...(adminView ? [['lg-chg', 'Admin changed the employee\'s figure'], ['lg-multi', 'Two or more employees entered milk in this box']] : [])
+    ].map(([c, t]) => `<span><i class="${c}"></i>${t}</span>`).join('');
     $('#wkPrev').nextElementSibling.classList.toggle('active', wk.offset === 0);
     const dayCell = (d, span) => `<th colspan="${span}" class="wk-day">${WK_DAYS[d % 7]}<small>${addDays(start, d).getDate()}/${addDays(start, d).getMonth() + 1}</small></th>`;
     let h1 = '<tr><th rowspan="2" class="wk-name">Customer</th>' + dayCell(0, 1);
@@ -3047,8 +3201,8 @@ function wkRender() {
         if (kind === 'x') return `<td class="${wkCls(c)}">${content}</td>`;
         const d = cellDate(c), sh = shOv || cellShift(c), ok = (kind[0] === 's' || kind[0] === 'd') ? !isEmp() : canEditCell(pid, d, sh);
         if (kind === 'lit' && content === '' && zeroCells.has(`${pid}|${c}|${sh === 'afternoon' ? 'a' : 'n'}`)) content = '0';
-        const mc = kind === 'lit' ? multiCell(pid, d, sh) : null;
-        return `<td class="${wkCls(c)}${ok ? ' wk-cell' : ''}${mc ? ' wk-multi' : ''}"${mc ? ` title="${esc(mc)}"` : ''}${ok ? ` data-wkk="${kind}" data-wkp="${pid}" data-wkd="${d}" data-wks="${sh}"${extra || ''}` : ''}>${content}</td>`;
+        const ch = kind === 'lit' ? adminChange(pid, d, sh) : null, mc = ch ? null : (kind === 'lit' ? multiCell(pid, d, sh) : null);
+        return `<td class="${wkCls(c)}${ok ? ' wk-cell' : ''}${ch ? ' wk-chg' : mc ? ' wk-multi' : ''}"${ch || mc ? ` title="${esc(ch || mc)}"` : ''}${ok ? ` data-wkk="${kind}" data-wkp="${pid}" data-wkd="${d}" data-wks="${sh}"${extra || ''}` : ''}>${content}</td>`;
     };
     // Editable rate cell (admin only): sets the rate for this week
     const rateTd = (kind, pid, val, extra) => `<td class="${extra || 'wk-rate'} adm-only wk-cell" data-wkk="${kind}" data-wkp="${pid}" data-cur="${val || ''}">${val || ''}</td>`;
@@ -3064,7 +3218,7 @@ function wkRender() {
         const t = r.reduce((x, y) => x + y, 0) + a.reduce((x, y) => x + y, 0); all += t; allAmt += amt[i];
         r.forEach((v, c) => colT[c] += v + a[c]);
         body += `<tr${mkAttr(s.id)}><td class="wk-name${isEmp() ? '' : ' wk-mkbtn'}" data-sn="${i + 1}"${isEmp() ? '' : ` data-mk="${s.id}"`}>${esc(s.name)}</td>${r.map((v, c) => cellTd(s.id, c, wkNum(v))).join('')}<td class="wk-tot"${span}>${t ? t.toFixed(1) : '0.0'}</td>${rateTd('rate', s.id, rate[i]).replace('<td ', '<td' + span + ' ')}<td class="wk-amt adm-only"${span}>${Math.round(amt[i])}</td></tr>`;
-        if (af) body += `<tr${mkAttr(s.id, 'wk-afr')}><td class="wk-name"><span class="wk-nm">${esc(s.name)}</span> <span class="wk-aft">· Aft</span></td>${a.map((v, c) => c % 2 ? blk(c) : cellTd(s.id, c, wkNum(v), 'lit', '', 'afternoon')).join('')}</tr>`;
+        if (af) body += `<tr${mkAttr(s.id, 'wk-afr')}><td class="wk-name"><span class="wk-nm">${esc(s.name)}</span> <span class="wk-aft">· دوپہر</span></td>${a.map((v, c) => c % 2 ? blk(c) : cellTd(s.id, c, wkNum(v), 'lit', '', 'afternoon')).join('')}</tr>`;
     });
     if (!sellers.length) body = '<tr><td colspan="18" style="padding:20px;text-align:center">No customers yet</td></tr>';
     const foot = `<tr class="wk-black"><td class="wk-name">Total</td>${colT.map(v => `<td>${Math.round(v * 10) / 10}</td>`).join('')}<td>${all.toFixed(1)}</td><td class="adm-only"></td><td class="adm-only">${Math.round(allAmt)}</td></tr>`;
@@ -3090,7 +3244,7 @@ function wkRender() {
             tsBlock += tsRow('TS', tTs[i].map((v, c) => `<td class="${wkCls(c)}">${wkTs(v)}</td>`), 'wk-b-ts') + (af ? tailEmpty : tsTail);
             if (af) {
                 const bl = (c, fn) => c % 2 ? blk(c) : fn(c);
-                tsBlock += tsRow('<span class="wk-nm">' + esc(s.name) + '</span> <span class="wk-aft">· Aft</span>', al.map((v, c) => bl(c, () => cellTd(s.id, c, wkNum(v), 'lit', '', 'afternoon'))), 'wk-b-name wk-afr') + `<td class="wk-tot">${sub(al) ? sub(al).toFixed(1) : '0.0'}</td><td class="wk-rate adm-only"></td><td class="wk-amt adm-only"></td></tr>`;
+                tsBlock += tsRow('<span class="wk-nm">' + esc(s.name) + '</span> <span class="wk-aft">· دوپہر</span>', al.map((v, c) => bl(c, () => cellTd(s.id, c, wkNum(v), 'lit', '', 'afternoon'))), 'wk-b-name wk-afr') + `<td class="wk-tot">${sub(al) ? sub(al).toFixed(1) : '0.0'}</td><td class="wk-rate adm-only"></td><td class="wk-amt adm-only"></td></tr>`;
                 tsBlock += tsRow('Fat', al.map((v, c) => bl(c, () => cellTd(s.id, c, v ? (taFat[i][c] / v).toFixed(1) : '', 'fat', '', 'afternoon'))), 'wk-b-fat wk-afr') + tailEmpty;
                 tsBlock += tsRow('LR', al.map((v, c) => bl(c, () => cellTd(s.id, c, v ? (taLr[i][c] / v).toFixed(1) : '', 'lr', '', 'afternoon'))), 'wk-b-lr wk-afr') + '<td class="wk-tot wk-lbl">Total TS</td><td class="wk-lbl adm-only">Rate / TS</td><td class="wk-lbl adm-only">Payment</td></tr>';
                 tsBlock += tsRow('TS', taTs[i].map((v, c) => c % 2 ? blk(c) : `<td class="${wkCls(c)}">${wkTs(v)}</td>`), 'wk-b-ts wk-afr') + tsTail;
@@ -3538,6 +3692,7 @@ document.addEventListener('focusout', ev => {
         </div>
         <p class="range-label" id="wkLabel"></p>
         <section class="wk-sum" id="wkSum"></section>
+        <div class="wk-legend" id="wkLegend"></div>
         <div class="wk-wrap"><table class="wk-table" id="wkTable"></table></div>
         <p class="ds-note">Only purchased milk (litres) is shown. Tap a cell to change a value.</p>`;
     dash.insertAdjacentElement('afterend', pg);

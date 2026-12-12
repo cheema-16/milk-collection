@@ -452,38 +452,53 @@
     <!-- Chiller Liter Calculator -->
     <main class="container ts-page" id="chillerPage" hidden>
 
-        <div class="sm-top">
-            <button type="button" class="sm-back" onclick="showDashboard()">← Dashboard</button>
-            <h2>🧊 Chiller Calculator</h2>
+        <!-- Step 1: chiller cards -->
+        <div id="chListView">
+            <div class="sm-top">
+                <button type="button" class="sm-back" onclick="showDashboard()">← Dashboard</button>
+                <h2>🧊 Chiller Calculator</h2>
+            </div>
+            <div id="chCards" class="ch-cards"></div>
+            <button type="button" class="sm-btn sm-save ch-manage" id="chRecBtn" onclick="chRecShow()">📒 Record</button>
+            <button type="button" class="sm-btn sm-update ch-manage" id="chManageBtn" onclick="chManage()" hidden>⚙️ Manage Chillers &amp; Charts</button>
         </div>
 
-        <section class="sm-hero">
-            <div>
-                <p>Milk in the chiller</p>
-                <h3>Deep reading to litres</h3>
-                <small>Chart based</small>
+        <!-- Step 2: reading and result -->
+        <div id="chCalcView" hidden>
+            <div class="sm-top">
+                <button type="button" class="sm-back" onclick="chBack()">← Chillers</button>
+                <h2 id="chTitle">Chiller</h2>
             </div>
-            <div class="sm-hero-icon">🧊</div>
-        </section>
+            <form id="chForm" class="sm-card" novalidate>
+                <div class="sm-field" style="margin-top:14px">
+                    <label for="chDeep">Enter Deep / Scale Reading</label>
+                    <input id="chDeep" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="e.g. 250"
+                        autocomplete="off">
+                </div>
+                <div id="chResult" class="ch-result" hidden></div>
+                <div class="sm-actions" style="grid-template-columns:1fr 1fr">
+                    <button type="button" class="sm-btn sm-save" id="chAdd" disabled>➕ Add to Record</button>
+                    <button type="button" class="sm-btn sm-update" id="chClear">🧹 Clear</button>
+                </div>
+            </form>
+            <section class="sm-card ch-rec" id="chToday"></section>
+            <button type="button" class="sm-btn sm-update ch-manage" onclick="chRecShow()">📅 Weekly Record</button>
+        </div>
 
-        <form id="chForm" class="sm-card" novalidate>
-            <div class="sm-field" style="margin-top:14px">
-                <label for="chSel">Select Chiller</label>
-                <select id="chSel"></select>
+        <!-- Step 3: weekly record -->
+        <div id="chRecView" hidden>
+            <div class="sm-top">
+                <button type="button" class="sm-back" onclick="chBack()">← Chillers</button>
+                <h2>📒 Chiller Record</h2>
             </div>
-            <div class="sm-field" style="margin-top:12px">
-                <label for="chDeep">Enter Deep / Scale Reading</label>
-                <input id="chDeep" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="e.g. 250"
-                    autocomplete="off">
+            <div class="nav-row">
+                <button class="pill" onclick="chRecMove(-1)">← Previous Week</button>
+                <button class="pill" onclick="chRecMove(0)">Current Week</button>
+                <button class="pill" onclick="chRecMove(1)">Next Week →</button>
             </div>
-            <div class="sm-actions">
-                <button type="submit" class="sm-btn sm-save">OK</button>
-                <button type="button" class="sm-btn sm-update" id="chClear">🧹 Clear</button>
-            </div>
-            <div id="chResult" class="ch-result" hidden></div>
-            <button type="button" class="sm-btn sm-update ch-manage" id="chManageBtn" onclick="chManage()" hidden>⚙️
-                Manage Chillers &amp; Charts</button>
-        </form>
+            <p class="range-label" id="chRecLabel"></p>
+            <div id="chRecBody"></div>
+        </div>
     </main>
 
     <!-- Payments -->

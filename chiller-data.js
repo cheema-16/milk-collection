@@ -9,6 +9,7 @@ const CHILLER_DEFAULTS = [
         id: 'pakcool1000',
         name: 'Pak Cool DX 1000 Liter',
         capacity: 1000,
+        photo: 'chiller-pakcool.jpg',
         chart: {
         20: [50, 51, 51, 52, 53, 54, 54, 55, 55, 56],
         30: [56, 57, 58, 59, 59, 60, 61, 62, 63, 64],

@@ -114,7 +114,7 @@ cloud.offlineLogin = async function (username, password) {
 
 cloud.whoami = function (a) {
     const p = a.profile;
-    return { role: p.role, user: p.username, name: p.name, empId: p.id, counter: !!p.counter };
+    return { role: p.role, user: p.username, name: p.name, empId: p.id, counter: !!p.counter, editPast: !!p.edit_past };
 };
 
 /* App-styled dialog (replaces the browser's plain alert/confirm/prompt boxes) */
@@ -431,7 +431,7 @@ cloud.pull = async function () {
         }
         let changed = false;
         db.employees = profiles.map(p => ({
-            id: p.id, empId: p.emp_code, name: p.name, phone: p.phone || '', username: p.username, shift: p.shift, counter: !!p.counter,
+            id: p.id, empId: p.emp_code, name: p.name, phone: p.phone || '', username: p.username, shift: p.shift, counter: !!p.counter, editPast: !!p.edit_past,
             customers: ec.filter(x => x.employee_id === p.id).map(x => x.seller_id), joined: p.joined || '', status: p.status, createdAt: p.created_at, updatedAt: p.updated_at
         }));
         const mine = profiles.find(x => x.id === me);
@@ -506,7 +506,7 @@ cloud.refreshUi = function () {
 
 /* ----- Employees (Admin) ----- */
 cloud.emp = {
-    async create({ name, phone, username, password, shift, joined, status, customers, counter }) {
+    async create({ name, phone, username, password, shift, joined, status, customers, counter, editPast }) {
         const email = emailOf(username);
         let id = null;
         const r = await http('/auth/v1/signup', { method: 'POST', body: { email, password } });
@@ -522,7 +522,7 @@ cloud.emp = {
         } else throw new Error(r.error);
         if (!id) throw new Error('Could not create the login. Check that "Confirm email" is off in Supabase.');
         const code = nextEmpId();
-        let p = await api('POST', '/rest/v1/profiles', Object.assign({ id, role: 'employee', name, emp_code: code, username, phone, shift, joined, status }, counter ? { counter: true } : {}), MIN);
+        let p = await api('POST', '/rest/v1/profiles', Object.assign({ id, role: 'employee', name, emp_code: code, username, phone, shift, joined, status }, counter ? { counter: true } : {}, editPast ? { edit_past: true } : {}), MIN);
         if (!p.ok) throw new Error(p.error);
         if (customers.length) {
             p = await api('POST', '/rest/v1/employee_customers', customers.map(s => ({ employee_id: id, seller_id: s })), MIN);
@@ -530,7 +530,7 @@ cloud.emp = {
         }
         await cloud.pull();
     },
-    async update(id, { name, phone, shift, joined, status, customers, password, counter }) {
+    async update(id, { name, phone, shift, joined, status, customers, password, counter, editPast }) {
         // "counter" is only sent when it changed, so a normal edit never depends on the 007 SQL being installed
         const old = (db.employees || []).find(e => e.id === id), wasCounter = !!(old && old.counter);
         let r = await api('PATCH', `/rest/v1/profiles?id=eq.${id}`, { name, phone, shift, joined, status }, MIN);
@@ -538,6 +538,11 @@ cloud.emp = {
         if (!!counter !== wasCounter) {
             r = await api('PATCH', `/rest/v1/profiles?id=eq.${id}`, { counter: !!counter }, MIN);
             if (!r.ok) throw new Error(/counter/i.test(r.error || '') ? 'Counter accounts need 007_counter.sql to be run in Supabase first' : r.error);
+        }
+        // same idea for "edit previous days": only sent when it changed, so a normal edit never depends on 009_edit_past.sql
+        if (editPast !== undefined && !!editPast !== !!(old && old.editPast)) {
+            r = await api('PATCH', `/rest/v1/profiles?id=eq.${id}`, { edit_past: !!editPast }, MIN);
+            if (!r.ok) throw new Error(/edit_past/i.test(r.error || '') ? 'This option needs 009_edit_past.sql to be run in Supabase first' : r.error);
         }
         r = await api('DELETE', `/rest/v1/employee_customers?employee_id=eq.${id}`, undefined, MIN);
         if (!r.ok) throw new Error(r.error);
@@ -549,6 +554,12 @@ cloud.emp = {
             r = await api('POST', '/rest/v1/rpc/admin_set_password', { target: id, new_password: password });
             if (!r.ok) throw new Error(r.error);
         }
+        await cloud.pull();
+    },
+    // one switch for all employees (System → "Employees can edit old entries")
+    async setEditPast(on) {
+        const r = await api('PATCH', '/rest/v1/profiles?role=eq.employee', { edit_past: !!on }, MIN);
+        if (!r.ok) throw new Error(/edit_past/i.test(r.error || '') ? 'This option needs 009_edit_past.sql to be run in Supabase first' : r.error);
         await cloud.pull();
     },
     async setStatus(id, status) {
@@ -640,7 +651,7 @@ function syncModal() {
     const s = cloud.status(), n = cloud.sync.outbox.length, last = cloud.sync.lastOk ? new Date(cloud.sync.lastOk).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'Never';
     openModal('🔄 Sync Status', `
         <div class="sync-box ${s.kind}"><b>${esc(s.text)}</b>
-            <p>Last fully synced: ${esc(last)}<br>Waiting to upload: ${n}<br>Logged in as: ${esc(cloud.username() || '—')}<br>Route: ${esc(CLOUD.url.replace('https://', ''))}<br>App version: v48 (10 Dec)</p></div>
+            <p>Last fully synced: ${esc(last)}<br>Waiting to upload: ${n}<br>Logged in as: ${esc(cloud.username() || '—')}<br>Route: ${esc(CLOUD.url.replace('https://', ''))}<br>App version: v60 (12 Dec)</p></div>
         ${cloud.noDeliveries ? '<p class="note">Trips are not saved online yet: run 006_deliveries.sql in the Supabase SQL Editor.</p>' : ''}
         ${cloud.sync.failed.length ? `<div class="sync-fail"><b>Could not upload</b>${cloud.sync.failed.slice(0, 8).map(f => `<p>${esc(failWhat(f))}<br><small>${esc(failWhy(f))}</small></p>`).join('')}
             <button class="btn" onclick="cloud.retryFailed()">Retry</button>

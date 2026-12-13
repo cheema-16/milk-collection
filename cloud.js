@@ -1,3 +1,21 @@
+/* ---------- Internet clock: the app trusts the online time, not the phone's clock ---------- */
+const APP_VERSION = 'v67', APP_DATE = '13 Dec 2026';
+const CLK = (() => {
+    const D = Date, KEY = 'cheemaClock';
+    let st = {}; try { st = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { }
+    // a saved correction is only valid while the phone clock has not been changed since it was measured
+    let off = (st.raw && D.now() - st.raw >= 0 && D.now() - st.raw < 72 * 3600e3) ? (+st.off || 0) : 0;
+    class CDate extends D {
+        constructor(...a) { if (a.length) super(...a); else super(D.now() + off); }
+        static now() { return D.now() + off; }
+    }
+    window.Date = CDate;
+    return {
+        raw: () => D.now(), get off() { return off; }, get at() { return st.at || 0; }, get ok() { return !!st.at && D.now() - st.raw < 72 * 3600e3; },
+        set(o) { off = o; st = { off: o, raw: D.now(), at: D.now() + o }; try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) { } }
+    };
+})();
+
 /* ---------- Cloud: Supabase login, sync and offline queue ---------- */
 const CLOUD = {
     // Two routes to the same database. The app uses whichever one works on the current network
@@ -648,16 +666,33 @@ function failWhy(f) {
 }
 
 function syncModal() {
-    const s = cloud.status(), n = cloud.sync.outbox.length, last = cloud.sync.lastOk ? new Date(cloud.sync.lastOk).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'Never';
+    const s = cloud.status(), n = cloud.sync.outbox.length, f = cloud.sync.failed.length, online = navigator.onLine;
+    const last = cloud.sync.lastOk ? (() => { const d = new Date(cloud.sync.lastOk), p = x => String(x).padStart(2, '0'), h = d.getHours();
+        return `${p(d.getDate())} ${d.toLocaleString('en-GB', { month: 'short' })} ${d.getFullYear()} · ${p(h % 12 || 12)}:${p(d.getMinutes())} ${h >= 12 ? 'PM' : 'AM'}`; })() : 'Never';
+    const head = { ok: ['✔', 'All Data Synced', 'Your data is up to date.'], busy: ['⟳', s.text, 'Please wait, this finishes by itself.'], err: ['!', f ? 'Some Data Not Synced' : 'Sync Problem', s.text], off: ['⏸', s.text, 'It will upload when the internet is back.'] }[s.kind] || ['✔', s.text, ''];
+    const dbOk = cloud.auth && !cloud.expired && !cloud.error;
+    const conn = (k, v, good) => `<div class="sy-row"><span>${k}</span><b class="${good === true ? 'good' : good === false ? 'bad' : ''}">${v}</b></div>`;
+    const account = cloud.username() || '—', role = cloud.role();
+    const device = (matchMedia('(pointer:coarse)').matches || window.innerWidth < 700) ? 'Mobile' : 'Computer';
     openModal('🔄 Sync Status', `
-        <div class="sync-box ${s.kind}"><b>${esc(s.text)}</b>
-            <p>Last fully synced: ${esc(last)}<br>Waiting to upload: ${n}<br>Logged in as: ${esc(cloud.username() || '—')}<br>Route: ${esc(CLOUD.url.replace('https://', ''))}<br>App version: v62 (12 Dec)</p></div>
+        <div class="sy-head ${s.kind}"><i>${head[0]}</i><div><b>${esc(head[1])}</b><small>${esc(head[2])}</small></div></div>
+        <div class="sy-stats">
+            <div><small>Pending Uploads</small><b>${n}</b></div>
+            <div class="${f ? 'bad' : ''}"><small>Failed Syncs</small><b>${f}</b></div>
+        </div>
+        <div class="sy-last"><small>Last Successful Sync</small><b>${esc(last)}</b></div>
+        <h4 class="sy-h">Connection Details</h4>
+        ${conn('Internet', online ? 'Connected' : 'Offline', online)}
+        ${conn('Cloud Database', dbOk ? 'Connected' : cloud.expired ? 'Log in again' : cloud.auth ? 'Problem' : 'Not connected', !!dbOk)}
+        ${conn('Account', esc(role === 'admin' ? 'Admin' : account))}
+        ${conn('Device', device)}
         ${cloud.noDeliveries ? '<p class="note">Trips are not saved online yet: run 006_deliveries.sql in the Supabase SQL Editor.</p>' : ''}
-        ${cloud.sync.failed.length ? `<div class="sync-fail"><b>Could not upload</b>${cloud.sync.failed.slice(0, 8).map(f => `<p>${esc(failWhat(f))}<br><small>${esc(failWhy(f))}</small></p>`).join('')}
+        ${f ? `<div class="sync-fail"><b>Could not upload</b>${cloud.sync.failed.slice(0, 8).map(x => `<p>${esc(failWhat(x))}<br><small>${esc(failWhy(x))}</small></p>`).join('')}
             <button class="btn" onclick="cloud.retryFailed()">Retry</button>
             <button class="btn red" onclick="cloud.discardFailed()">Discard these entries</button></div>` : ''}
         ${cloud.error ? `<p class="note">Last error: ${esc(cloud.error)}</p>` : ''}
-        <button class="btn" onclick="cloud.syncNow()">🔄 Sync now</button>`);
+        <button class="sy-btn" onclick="cloud.syncNow()">🔄 Sync Now</button>
+        <p class="sy-foot">${f ? 'Last sync activity: some uploads failed.' : n ? 'Last sync activity: waiting to upload.' : 'Last sync activity: upload completed successfully.'}<br>Route: ${esc(CLOUD.url.replace('https://', ''))} · App version: ${APP_VERSION} (13 Dec)</p>`);
 }
 cloud.syncNow = async function () { await cloud.flush(); await cloud.pull(); if (!$('#modal').hidden) syncModal(); toast(cloud.status().text); };
 // Remove entries that the server will never accept (e.g. their customer was deleted)
@@ -730,3 +765,27 @@ cloud.start = function () {
 window.addEventListener('online', () => { cloud.paint(); if (cloud.auth) { cloud.flush().then(() => cloud.pull()); } });
 window.addEventListener('offline', () => cloud.paint());
 document.addEventListener('visibilitychange', () => { if (!document.hidden && cloud.auth && navigator.onLine) cloud.flush().then(() => cloud.pull()); });
+
+// Asks the online database (or the website itself, or a public time service) what the real time is
+async function clockSync() {
+    if (!navigator.onLine || clockSync.busy) return CLK.ok;
+    clockSync.busy = true;
+    const before = new Date().toDateString();
+    const done = (serverMs, t0) => { const t1 = CLK.raw(); CLK.set(serverMs + (t1 - t0) / 2 - t1); return true; };
+    const sources = [
+        async () => { const t0 = CLK.raw(), r = await http('/rest/v1/rpc/server_time', { method: 'POST', body: {} }); if (r.ok && typeof r.data === 'string') { const ms = Date.parse(r.data); if (ms) return done(ms, t0); } },
+        async () => { if (!/^https?:$/.test(location.protocol) || /^(localhost|127\.)/.test(location.hostname)) return; const t0 = CLK.raw(), r = await fetch(location.pathname + '?t=' + t0, { method: 'HEAD', cache: 'no-store' }); const ms = Date.parse(r.headers.get('date') || ''); if (ms) return done(ms, t0); },
+        async () => { const t0 = CLK.raw(), r = await fetch('https://worldtimeapi.org/api/timezone/Etc/UTC', { cache: 'no-store' }), j = await r.json(); if (j && j.unixtime) return done(j.unixtime * 1000, t0); }
+    ];
+    let ok = false;
+    for (const s of sources) {
+        const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 7000);
+        try { if (await Promise.race([s(), new Promise((_, rj) => ctl.signal.addEventListener('abort', () => rj(0)))])) { ok = true; break; } } catch (e) { } finally { clearTimeout(tm); }
+    }
+    clockSync.busy = false;
+    if (ok && new Date().toDateString() !== before) window.dispatchEvent(new Event('cheema-clock'));   // the day changed once the real time was known
+    return ok;
+}
+cloud.clockSync = clockSync;
+clockSync(); setInterval(clockSync, 300000); window.addEventListener('online', clockSync);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) clockSync(); });

@@ -156,6 +156,14 @@ function personName(e) {
     return p ? p.name : '(deleted)';
 }
 
+// For an entry where the Admin replaced the employees' figure: show what the employee wrote and what it was changed to
+function entryChange(e) {
+    if (!e.ovr || (isEmp() && !isCounter())) return '';
+    const emp = db.entries.filter(x => x.type === e.type && x.personId === e.personId && x.date === e.date && x.shift === e.shift && !x.ovr && visE(x));
+    if (!emp.length) return '';
+    const a = Math.round(sum(emp, x => x.litres) * 100) / 100, b = Math.round(Number(e.litres) * 100) / 100;
+    return a === b ? '' : `<small class="by-tag chg-tag">Changed: ${a} L → ${b} L</small>`;
+}
 function renderEntries() {
     const q = $('#searchBox').value.trim().toLowerCase();
     const stamp = e => e.date + ' ' + String(e.time || '').padStart(5, '0') + ' ' + String(e.ts || '').padStart(15, '0');
@@ -167,9 +175,9 @@ function renderEntries() {
     $('#entriesBody').innerHTML = rows.length ? rows.map(e => `
         <tr><td>${dLbl(e.date)}${tLbl(e.time) ? `<small class="by-tag">${tLbl(e.time)}</small>` : ''}</td><td>${esc(personName(e))}${isEmp() ? (e.by === 'admin' ? '<small class="by-tag">by Admin</small>' : '') : (e.by && e.by !== 'admin' ? `<small class="by-tag">by ${esc(e.byName || e.by)}</small>` : '')}</td>
         <td class="adm-only"><span class="badge ${e.type}">${e.type === 'buy' ? 'Buy' : 'Sell'}</span></td>
-        <td>${sLbl[e.shift] || e.shift || ''}</td><td>${lit(e.litres)}</td><td class="adm-only">${money(entryAmount(e))}</td>
+        <td>${sLbl[e.shift] || e.shift || ''}</td><td>${lit(e.litres)}${entryChange(e)}</td>
         <td>${canEditEntry(e) ? `<button class="del" title="Delete entry" onclick="delEntry('${e.id}')">✕</button>` : ''}</td></tr>`).join('')
-        : `<tr><td colspan="7" style="text-align:center">${q ? 'No entries match your search' : 'No entries yet'}</td></tr>`;
+        : `<tr><td colspan="6" style="text-align:center">${q ? 'No entries match your search' : 'No entries yet'}</td></tr>`;
 }
 
 function delEntry(id) {
@@ -195,7 +203,7 @@ const actions = {
     dashboard() { closeAll(); closeModal(); showDashboard(); window.scrollTo({ top: 0, behavior: 'smooth' }); },
     seller() { peopleModal('seller'); },
     buyer() { peopleModal('buyer'); },
-    system: systemModal, payment: openPayPage, print: printModal, backup: backupModal,
+    logout() { closeAll(); logout(); }, system: openSettingsPage, payment: openPayPage, print: printModal, backup: backupModal,
     buy() { buyMilkModal(); }, sell() { openSellPage(); }, manual() { openManualPage(); },
     rate: rateModal, rates: openRatePage, ts: openTsPage, chiller: openChillerPage, delivery: openDeliveryModal
 };
@@ -568,22 +576,52 @@ function restoreBackup(inp) {
     rd.readAsText(f);
 }
 
-/* ---------- System ---------- */
-function systemModal() {
-    const admin = !session || session.role === 'admin';
-    openModal('⚙️ System', `
-        <div class="sys-box sys-dark">
-            <div><b>🌙 Dark Mode</b></div>
-            <button class="sys-switch" id="darkSwitch" role="switch" aria-checked="${!!db.dark}" aria-label="Dark mode" onclick="toggleDark()"><i></i></button>
-        </div>
-        ${admin ? `<div class="sys-box sys-dark">
-            <div><b>✏️ Employees can edit old entries</b><br><small>ON: employees can correct their own entries of the last 3 days. OFF (recommended): today only, old data stays safe.</small></div>
-            <button class="sys-switch" id="pastSwitch" role="switch" aria-checked="${empPastAll()}" aria-label="Employees can edit old entries" onclick="togglePast()"><i></i></button>
-        </div>` : ''}
-        <button class="btn sys-link" onclick="changePwModal()">🔑 Change Password</button>
-        ${admin ? `<button class="btn red" onclick="clearAll()">🗑️ Delete all data</button>
-        <p class="note">Entries: ${db.entries.length} · Customers: ${db.sellers.length} · Sellers: ${db.buyers.length}</p>` : ''}`);
+/* ---------- Settings page ---------- */
+const stOpen = { general: true, perm: true, sec: true, sync: true, about: false };   // which sections are open
+function openSettingsPage() {
+    closeAll(); closeModal(); showPage('settingsPage'); renderSettings(); window.scrollTo(0, 0);
 }
+function stToggle(k, el) { stOpen[k] = el.open; }
+function stRow(icon, title, desc, ctl, click) {
+    return `<div class="st-row${click ? ' tap' : ''}"${click ? ` onclick="${click}"` : ''}><i class="st-ic">${icon}</i><div class="st-tx"><b>${title}</b><small>${desc || ''}</small></div><div class="st-ct">${ctl || ''}</div></div>`;
+}
+const stSwitch = (id, on, fn, label) => `<button class="sys-switch" id="${id}" role="switch" aria-checked="${on}" aria-label="${label}" onclick="event.stopPropagation();${fn}"><i></i></button>`;
+function stSec(k, icon, title, sub, body) {
+    return `<details class="st-sec" ${stOpen[k] ? 'open' : ''} ontoggle="stToggle('${k}', this)"><summary><i class="st-ic">${icon}</i><div><b>${title}</b><small>${sub}</small></div><span class="st-chev">⌃</span></summary><div class="st-body">${body}</div></details>`;
+}
+function clockInfo() {
+    const now = new Date(), off = CLK.off, ok = CLK.ok;
+    const t = now.toLocaleString('en-GB', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true });
+    const sk = Math.abs(off), skew = sk < 90e3 ? '' : sk < 3600e3 ? `${Math.round(sk / 60e3)} minutes` : sk < 86400e3 ? `${Math.round(sk / 3600e3)} hours` : `${Math.round(sk / 86400e3)} days`;
+    const dir = off > 0 ? 'behind' : 'ahead';
+    return { t, ok, warn: ok && skew ? `⚠ This phone's clock is ${skew} ${dir}. The app ignores it and uses the internet date.` : '', text: ok ? (navigator.onLine ? '✔ Date and time come from the internet' : '✔ Offline: using the last internet time (still correct)') : '⚠ Could not reach the internet clock. Using the phone clock for now.' };
+}
+function renderSettings() {
+    const el = $('#settingsPage'); if (!el) return;
+    const admin = !session || session.role === 'admin', s = cloud.status(), n = cloud.sync.outbox.length, f = cloud.sync.failed.length;
+    const ck = clockInfo(), last = cloud.sync.lastOk ? new Date(cloud.sync.lastOk).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true }) : 'Never';
+    const chev = '<span class="st-go">›</span>';
+    const general = stRow('🌙', 'Dark Mode', 'Switch between light and dark theme', stSwitch('darkSwitch', !!db.dark, 'toggleDark()', 'Dark mode'))
+        + stRow('🕒', 'Date &amp; Time', `${esc(ck.t)}<br><span class="${ck.ok ? 'st-good' : 'st-bad'}">${ck.text}</span>${ck.warn ? `<br><span class="st-bad">${esc(ck.warn)}</span>` : ''}`, '<button class="st-btn" onclick="event.stopPropagation();stClock(this)">🔄 Sync clock</button>');
+    const perm = stRow('✏️', 'Edit old entries', 'ON: employees can correct their own entries of the last 3 days.<br>OFF (safer): today only.', stSwitch('pastSwitch', empPastAll(), 'togglePast()', 'Employees can edit old entries'))
+        + `<p class="st-note">Employees can always add and edit their own entries for today, only for their own shift and customers.</p>`;
+    const sec = stRow('🔑', 'Change Password', 'Update your login password', chev, 'changePwModal()')
+        + stRow('🚪', 'Logout', 'Sign out on this phone', chev, 'logout()');
+    const syncBody = `<div class="st-stats"><div><small>Connection</small><b class="${s.kind === 'ok' ? 'st-good' : s.kind === 'err' ? 'st-bad' : ''}">${esc(s.kind === 'ok' ? 'Connected' : s.kind === 'busy' ? 'Syncing…' : s.kind === 'off' ? 'Offline' : 'Problem')}</b></div><div><small>Last Successful Sync</small><b>${esc(last)}</b></div><div><small>Pending Uploads</small><b>${n}</b></div><div class="${f ? 'st-badbox' : ''}"><small>Failed Syncs</small><b>${f}</b></div></div>
+        <div class="st-btns"><button class="sy-btn" onclick="stSync(this)">🔄 Sync Now</button><button class="st-btn wide" onclick="syncModal()">📋 Sync details</button></div>`;
+    const about = `<div class="st-about"><div><small>App Name</small><b>Cheema Milk Collection</b></div><div><small>Version</small><b>${APP_VERSION}</b></div><div><small>Last Update</small><b>${APP_DATE}</b></div><div><small>Logged in as</small><b>${esc(admin ? 'Admin' : (session && session.name) || cloud.username() || '—')}</b></div></div>
+        ${admin ? `<p class="st-note">Entries: ${db.entries.length} · Customers: ${db.sellers.length} · Sellers: ${db.buyers.length}</p>` : ''}`;
+    el.innerHTML = `<div class="sm-top"><button type="button" class="sm-back" onclick="showDashboard()">← Back</button><div><h2>⚙️ Settings</h2><p class="st-sub">Manage your milk collection app</p></div></div>`
+        + stSec('general', '⚙️', 'General Settings', 'Theme, date and time', general)
+        + (admin ? stSec('perm', '👥', 'Employee Permissions', 'Manage what employees can do', perm) : '')
+        + stSec('sec', '🛡️', 'Security', 'Keep your application secure', sec)
+        + stSec('sync', '🔄', 'Sync &amp; Database', 'Online connection and uploads', syncBody)
+        + stSec('about', 'ℹ️', 'About Application', 'Application information', about)
+        + (admin ? `<div class="st-danger"><div><b>⚠ Danger Zone</b><small>These actions cannot be undone. Please be careful.</small></div><button class="st-btn red" onclick="clearAll()">🗑️ Delete All Data</button></div>` : '');
+}
+async function stClock(btn) { btn.disabled = true; btn.textContent = 'Checking…'; const ok = await cloud.clockSync(); renderSettings(); toast(ok ? 'Clock synced with the internet' : 'Could not reach the internet clock'); }
+async function stSync(btn) { btn.disabled = true; btn.textContent = 'Syncing…'; try { await cloud.syncNow(); } finally { renderSettings(); } }
+window.addEventListener('cheema-clock', () => { if (typeof session !== 'undefined' && session && !$('#dashPage').hidden) render(); });
 // Admin switch (System): lets ALL employees edit their own entries of the last 3 days. Stored on each employee's profile, so every phone gets it.
 const empPastAll = () => { const l = db.employees || []; return l.length > 0 && l.every(e => e.editPast); };
 let pastBusy = false;
@@ -701,6 +739,27 @@ function refreshRowLists() {
 }
 const dragCell = name => `<td class="dg-cell"><span class="dg-h" title="Hold and drag to change the order" aria-label="Drag to reorder ${esc(name)}" onpointerdown="sellerDragStart(event)">☰</span></td>`;
 const rowBox = (grp, p) => `<td><input class="xl-row" type="number" inputmode="numeric" min="1" max="1000" value="${p.excelRow || ''}" aria-label="Row number for ${esc(p.name)}" onchange="moveRowTo('${grp}','${p.id}', this)"></td>`;
+// Edit the name of a customer / seller that is already saved
+function renameModal(kind, id) {
+    const p = (kind === 'seller' ? db.sellers : db.buyers).find(x => x.id === id); if (!p) return;
+    const back = kind === 'seller' ? 'sellerModal()' : "peopleModal('buyer')";
+    openModal(kind === 'seller' ? '✏️ Edit Customer' : '✏️ Edit Seller', `
+        <form onsubmit="return renamePerson(event,'${kind}','${id}')" novalidate>
+            <div class="field"><label for="rnName">${kind === 'seller' ? 'Customer' : 'Seller'} Name <i>*</i></label>
+                <input id="rnName" value="${esc(p.name)}" autocomplete="off" oninput="$('#eRnName').textContent=''"><small class="err" id="eRnName"></small></div>
+            <div class="sm-actions"><button type="button" class="btn ghost" onclick="${back}">Cancel</button><button type="submit" class="btn green">💾 Save</button></div>
+        </form>`);
+    const i = $('#rnName'); if (i) { i.focus(); i.select(); }
+}
+function renamePerson(ev, kind, id) {
+    ev.preventDefault();
+    const p = (kind === 'seller' ? db.sellers : db.buyers).find(x => x.id === id); if (!p) return false;
+    const name = $('#rnName').value.trim().replace(/\s+/g, ' ');
+    if (name.length < 2) { $('#eRnName').textContent = 'Name is required'; return false; }
+    if (name !== p.name) { p.name = name; save(); render(); toast('Name updated ✔'); }
+    if (kind === 'seller') sellerModal(); else peopleModal('buyer');
+    return false;
+}
 function sellerListHtml() {
     rowsNormalize();
     const table = (grp, list, none) => `<div class="table-wrap"><table>
@@ -708,7 +767,7 @@ function sellerListHtml() {
         ${list.map(s => `<tr data-sid="${s.id}">${dragCell(s.name)}<td>${esc(s.name)}</td><td>${esc(SHIFTS[s.shift] || '-')}</td>
             <td><button type="button" class="badge ${s.type === 'ts' ? 'sell' : 'buy'}" style="border:0;cursor:pointer" title="Click to change the payment type" onclick="setSellerType('${s.id}','${s.type === 'ts' ? 'normal' : 'ts'}')">${s.type === 'ts' ? 'TS' : 'Normal'}</button></td>
             ${rowBox(grp, s)}
-            <td><button class="del" onclick="delPerson('seller','${s.id}')">✕</button></td></tr>`).join('') || `<tr><td colspan="6">${none}</td></tr>`}
+            <td class="act-cell"><button class="ed" title="Edit name" onclick="renameModal('seller','${s.id}')">✏️</button><button class="del" onclick="delPerson('seller','${s.id}')">✕</button></td></tr>`).join('') || `<tr><td colspan="6">${none}</td></tr>`}
         </tbody></table></div>`;
     const normal = rowGroup('normal'), ts = rowGroup('ts');
     return `<h4 class="list-title">Saved Customers (${db.sellers.length})</h4>
@@ -720,7 +779,7 @@ function buyerListHtml() {
     const list = rowGroup('buyer');
     return `<h4 class="list-title">Saved Sellers (${list.length})</h4><div class="table-wrap"><table>
         <thead><tr><th></th><th>Name</th><th>Row No.</th><th></th></tr></thead><tbody data-grp="buyer">
-        ${list.map(p => `<tr data-sid="${p.id}">${dragCell(p.name)}<td>${esc(p.name)}</td>${rowBox('buyer', p)}<td><button class="del" onclick="delPerson('buyer','${p.id}')">✕</button></td></tr>`).join('') || '<tr><td colspan="4">No sellers yet</td></tr>'}
+        ${list.map(p => `<tr data-sid="${p.id}">${dragCell(p.name)}<td>${esc(p.name)}</td>${rowBox('buyer', p)}<td class="act-cell"><button class="ed" title="Edit name" onclick="renameModal('buyer','${p.id}')">✏️</button><button class="del" onclick="delPerson('buyer','${p.id}')">✕</button></td></tr>`).join('') || '<tr><td colspan="4">No sellers yet</td></tr>'}
         </tbody></table></div>`;
 }
 
@@ -1010,7 +1069,7 @@ function openManualPage() {
     showPage('manualPage');
     renderManual(); window.scrollTo(0, 0);
 }
-const PAGES = ['dashPage', 'manualPage', 'sellPage', 'ratePage', 'tsPage', 'payPage', 'chillerPage'];
+const PAGES = ['dashPage', 'manualPage', 'sellPage', 'ratePage', 'tsPage', 'payPage', 'chillerPage', 'settingsPage'];
 function showPage(id) { PAGES.forEach(p => { $('#' + p).hidden = p !== id; }); }
 function showDashboard() { view = { mode: 'today', offset: 0 }; showPage('dashPage'); render(); }
 
@@ -3021,6 +3080,7 @@ function enterApp(who) {
     document.querySelectorAll('#sidebar [data-action], .bottom-nav [data-action]').forEach(a => {
         a.hidden = who.role === 'employee' ? ADMIN_ONLY.includes(a.dataset.action) : a.classList.contains('emp-only');
     });
+    document.querySelectorAll('#sidebar [data-sec]').forEach(s => { s.hidden = ![...s.querySelectorAll('a')].some(a => !a.hidden); });   // no heading without links
     const e = curEmp(), w = document.querySelector('.welcome p');
     if (w) w.textContent = `Welcome back, ${who.name}!` + (e ? ` · ${EMP_SHIFTS[e.shift] || ''} shift` : '');
     ['#lgPass', '#lgConf'].forEach(s => { $(s).value = ''; });

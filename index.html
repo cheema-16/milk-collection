@@ -31,20 +31,37 @@
 
     <!-- Sidebar -->
     <aside id="sidebar" class="sidebar">
-        <h2>Cheema Milk</h2>
-        <button onclick="toggleMenu()">✕ Close</button>
-        <a href="#" data-action="collection">🥛 Total Collection</a>
-        <a href="#" data-action="sales">🚚 Total Sales</a>
-        <a href="#" data-action="delivery">🚚 Deliveries (Trips)</a>
-        <a href="#" data-action="manual">✍️ Manual Entry</a>
-        <a href="#" data-action="seller">👤 Customer</a>
-        <a href="#" data-action="buyer">🛒 Seller</a>
-        <a href="#" data-action="addEmployee">🧑‍💼 Employee</a>
-        <a href="#" data-action="empReport">📋 Employee Report</a>
-        <a href="#" data-action="rates">📈 Rate Management</a>
-        <a href="#" data-action="print">📄 PDF / Print</a>
-        <a href="#" data-action="backup">💾 Backup</a>
-        <a href="#" data-action="system">⚙️ System</a>
+        <div class="sb-head">
+            <div class="sb-logo">🥛</div>
+            <div class="sb-title"><b>Cheema Milk</b><small>Dairy Management</small></div>
+            <button type="button" class="sb-x" onclick="toggleMenu()" aria-label="Close menu">✕</button>
+        </div>
+        <nav class="sb-nav">
+        <section class="sb-sec" data-sec><h6>Main</h6>
+            <a href="#" data-action="dashboard"><i>🏠</i><span>Dashboard</span></a>
+        </section>
+        <section class="sb-sec" data-sec><h6>Milk Operations</h6>
+            <a href="#" data-action="collection"><i>🥛</i><span>Total Collection</span></a>
+            <a href="#" data-action="sales"><i>💵</i><span>Total Sales</span></a>
+            <a href="#" data-action="delivery"><i>🚚</i><span>Deliveries</span></a>
+            <a href="#" data-action="manual"><i>✍️</i><span>Manual Entry</span></a>
+        </section>
+        <section class="sb-sec" data-sec><h6>Management</h6>
+            <a href="#" data-action="seller"><i>👥</i><span>Customers</span></a>
+            <a href="#" data-action="buyer"><i>🛒</i><span>Sellers</span></a>
+            <a href="#" data-action="addEmployee"><i>🧑‍💼</i><span>Employees</span></a>
+            <a href="#" data-action="rates"><i>📈</i><span>Rate Management</span></a>
+        </section>
+        <section class="sb-sec" data-sec><h6>Reports &amp; Tools</h6>
+            <a href="#" data-action="empReport"><i>📋</i><span>Employee Reports</span></a>
+            <a href="#" data-action="print"><i>🖨️</i><span>Reports &amp; Print</span></a>
+            <a href="#" data-action="backup"><i>💾</i><span>Backup &amp; Restore</span></a>
+        </section>
+        <section class="sb-sec" data-sec><h6>System</h6>
+            <a href="#" data-action="system"><i>⚙️</i><span>Settings</span></a>
+            <a href="#" data-action="logout" class="sb-out"><i>🚪</i><span>Logout</span></a>
+        </section>
+        </nav>
     </aside>
 
     <!-- Dashboard -->
@@ -161,7 +178,6 @@
                             <th class="adm-only">Type</th>
                             <th>Shift</th>
                             <th>Milk</th>
-                            <th class="adm-only">Amount</th>
                             <th></th>
                         </tr>
                     </thead>
@@ -450,6 +466,8 @@
     </main>
 
     <!-- Chiller Liter Calculator -->
+    <main class="container ts-page" id="settingsPage" hidden></main>
+
     <main class="container ts-page" id="chillerPage" hidden>
 
         <!-- Step 1: chiller cards -->

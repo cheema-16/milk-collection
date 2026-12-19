@@ -1002,7 +1002,7 @@ function onBuyCalc() {
     $('#bSnf').value = has ? smTwo(smSnfOf(fat, lr)) : '';
     const ts = (has && vol > 0) ? tsOf(fat, lr, vol) : null;
     $('#bTs').value = ts === null ? '' : smTwo(ts);
-    const rate = applicableRate(s.id, todayStr());
+    const rate = applicableRate(s.id, todayStr(), $('#bShift') ? $('#bShift').value : nowShift());
     $('#bTsRate').textContent = rate
         ? `Rate: Rs. ${rate} per TS · Amount: Rs. ${ts === null ? 0 : smTwo(ts * rate)}`
         : '⚠ No rate set for this customer. Set it in Rate Management (per TS).';
@@ -1113,6 +1113,16 @@ const multiCell = (pid, d, s) => {
 };
 // Admin / counter: orange when the Admin changed what an employee wrote in this box (his own figure replaces theirs).
 // A box the employees left empty, or where the Admin's figure is the same as theirs, is never marked.
+// Admin wrote his own figure in a box and an employee also wrote milk for the same box: both are counted, so the box is marked red
+const dblCell = (pid, d, s) => {
+    if (isEmp() && !isCounter()) return null;
+    const all = cellEntriesAll(pid, d, s);
+    if (all.some(e => e.ovr)) return null;                       // the Admin already set the final figure
+    const adm = all.filter(e => e.by === 'admin' && Number(e.litres) > 0), emp = all.filter(e => e.by && e.by !== 'admin' && Number(e.litres) > 0);
+    if (!adm.length || !emp.length) return null;
+    const a = Math.round(sum(adm, e => e.litres) * 100) / 100, b = Math.round(sum(emp, e => e.litres) * 100) / 100;
+    return `Admin wrote ${a} L and an employee also wrote ${b} L. Both are counted (${Math.round((a + b) * 100) / 100} L). Check this box.`;
+};
 const adminChange = (pid, d, s) => {
     if (isEmp() && !isCounter()) return null;
     const me = session ? session.user : 'admin', all = cellEntriesAll(pid, d, s);
@@ -1204,8 +1214,8 @@ function saveCell(pid, date, shift, raw, fromSheet) {
 function cellInput(pid, d, s, kind) {
     kind = kind || 'lit';
     const v = kind === 'lit' ? cellValue(pid, d, s) : (() => { const m = cellEntries(pid, d, s); return m.length ? wkNumOrEmpty(m[0][kind]) : ''; })();
-    const ch = kind === 'lit' ? adminChange(pid, d, s) : null, mc = ch ? null : (kind === 'lit' ? multiCell(pid, d, s) : null);
-    return `<input class="mp-in${ch ? ' mp-chg' : mc ? ' mp-multi' : ''}"${ch || mc ? ` title="${esc(ch || mc)}"` : ''} inputmode="decimal" enterkeyhint="next" autocomplete="off" placeholder="—" value="${v}" ${canEditCell(pid, d, s) ? '' : 'readonly tabindex="-1"'}
+    const ch = kind === 'lit' ? adminChange(pid, d, s) : null, dbl = ch || kind !== 'lit' ? null : dblCell(pid, d, s), mc = ch || dbl ? null : (kind === 'lit' ? multiCell(pid, d, s) : null);
+    return `<input class="mp-in${ch ? ' mp-chg' : dbl ? ' mp-dbl' : mc ? ' mp-multi' : ''}"${ch || dbl || mc ? ` title="${esc(ch || dbl || mc)}"` : ''} inputmode="decimal" enterkeyhint="next" autocomplete="off" placeholder="—" value="${v}" ${canEditCell(pid, d, s) ? '' : 'readonly tabindex="-1"'}
         data-pid="${pid}" data-date="${d}" data-shift="${s}" data-kind="${kind}" data-col="${s === 'afternoon' ? 'evening' : s}" oninput="onCellInput(this)" onchange="onCellChange(this)" onfocus="this.select()">`;
 }
 // Keyboard "Next / Enter": save this cell and jump to the next customer in the same column
@@ -1561,22 +1571,32 @@ function rmSetParty(p) {
 const rmLatest = list => list.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
 
 // Rate applicable on a date (null if none). Priority: Single/Daily > Date Range > Permanent; newest wins within a group
-function applicableRate(pid, date) {
+// Week key of a rate row: rates set from the Weekly Sheet belong to one week (Monday evening → next Monday morning).
+// Older sheet rates were saved as a Monday → Monday range of 7 days; they are read the same way.
+const rateWeek = r => r.week || (r.method === 'range' && r.from && r.to && Math.round((parse(r.to) - parse(r.from)) / 86400000) === 7 && parse(r.from).getDay() === 1 ? r.from : '');
+// Rate for a customer on a day. The shift matters on Mondays: Monday morning still belongs to the week that is closing.
+// 1) a rate for that one day  2) the week's rate  3) a date range from Rate Management
+// 4) otherwise the latest rate that was set before (a week's rate or a permanent one) carries on to the next weeks
+function applicableRate(pid, date, shift) {
     const rows = rateStore().filter(r => r.personId === pid);
+    const wk = weekStart(date, shift || 'evening');
     const day = rows.filter(r => (r.method === 'single' || r.method === 'daily') && r.from === date);
     if (day.length) return rmLatest(day).rate;
-    const rng = rows.filter(r => r.method === 'range' && r.from <= date && date <= r.to);
+    const weeks = rows.filter(r => rateWeek(r));
+    const mine = weeks.filter(r => rateWeek(r) === wk);
+    if (mine.length) return rmLatest(mine).rate;
+    const rng = rows.filter(r => r.method === 'range' && !rateWeek(r) && r.from <= date && date <= r.to);
     if (rng.length) return rmLatest(rng).rate;
-    const perm = rows.filter(r => r.method === 'permanent' && r.from <= date);
-    if (perm.length) {
-        const bestFrom = perm.map(r => r.from).sort().pop();
-        return rmLatest(perm.filter(r => r.from === bestFrom)).rate;
+    const past = rows.filter(r => (r.method === 'permanent' && r.from <= date) || (rateWeek(r) && rateWeek(r) < wk)).map(r => ({ r, k: rateWeek(r) || r.from }));
+    if (past.length) {
+        const best = past.map(x => x.k).sort().pop();
+        return rmLatest(past.filter(x => x.k === best).map(x => x.r)).rate;
     }
     return null;
 }
 
 // Rate of an entry: its own saved rate, otherwise the Rate Management rate for its date (0 if none)
-const entryRate = e => e.rate > 0 ? e.rate : (applicableRate(e.personId, e.date) || 0);
+const entryRate = e => e.rate > 0 ? e.rate : (applicableRate(e.personId, e.date, e.shift) || 0);
 // Total solids: SNF = (0.22 × Fat) + 0.72 + (0.25 × LR); TS = ((SNF + Fat) × Litres) ÷ 13
 const tsOf = (fat, lr, litres) => Math.round((((0.22 * fat) + 0.72 + (0.25 * lr) + fat) * litres / 13) * 100) / 100;
 const saleTs = e => (e.fat > 0 && e.lr > 0 && e.litres > 0) ? tsOf(e.fat, e.lr, e.litres) : 0;
@@ -2181,7 +2201,7 @@ function pmWeek(off = pmOffset) {
     return { start, end, key, label: `Monday evening – Monday morning · ${longDate(start)} – ${longDate(end)}`, test: e => weekStart(e.date, e.shift) === key };
 }
 
-const pmHasRate = e => e.amount > 0 || e.rate > 0 || applicableRate(e.personId, e.date) !== null;
+const pmHasRate = e => e.amount > 0 || e.rate > 0 || applicableRate(e.personId, e.date, e.shift) !== null;
 
 // Per farmer: milk, amount, advance, deduction (min of advance and amount), net, and advance left for next week
 function pmData(off = pmOffset) {
@@ -3215,7 +3235,7 @@ function wkData() {
             (af ? aL : lr)[i][c] += (Number(e.lr) || 0) * l;
             (af ? aT : ts)[i][c] += buyTs(e) || 0;
         });
-        people.forEach((s, i) => { if (!rate[i]) rate[i] = applicableRate(s.id, todayStr()) || 0; });
+        people.forEach((s, i) => { if (!rate[i]) rate[i] = applicableRate(s.id, sKey, 'evening') || 0; });   // empty week: show the rate that applies to this week
         return { grid, amt, rate, fat, lr, ts, aG, aF, aL, aT, mix };
     };
     const N = fill(sellers), T = fill(tsSellers);
@@ -3269,7 +3289,7 @@ function wkRender() {
     const adminView = !isEmp() || isCounter();
     $('#wkLegend').innerHTML = '<b>Colour guide</b>' + [
         ['lg-ev', 'Evening box'], ['lg-mo', 'Morning box'], ['lg-blk', 'Not used (afternoon milk goes in the Evening box)'],
-        ...(adminView ? [['lg-chg', 'Admin changed the employee\'s figure'], ['lg-multi', 'Two or more employees entered milk in this box']] : [])
+        ...(adminView ? [['lg-chg', 'Admin changed the employee\'s figure'], ['lg-dbl', 'Admin and an employee both entered milk in this box (added together)'], ['lg-multi', 'Two or more employees entered milk in this box']] : [])
     ].map(([c, t]) => `<span><i class="${c}"></i>${t}</span>`).join('');
     $('#wkPrev').nextElementSibling.classList.toggle('active', wk.offset === 0);
     const dayCell = (d, span) => `<th colspan="${span}" class="wk-day">${WK_DAYS[d % 7]}<small>${addDays(start, d).getDate()}/${addDays(start, d).getMonth() + 1}</small></th>`;
@@ -3292,8 +3312,8 @@ function wkRender() {
         if (kind === 'x') return `<td class="${wkCls(c)}">${content}</td>`;
         const d = cellDate(c), sh = shOv || cellShift(c), ok = (kind[0] === 's' || kind[0] === 'd') ? !isEmp() : canEditCell(pid, d, sh);
         if (kind === 'lit' && content === '' && zeroCells.has(`${pid}|${c}|${sh === 'afternoon' ? 'a' : 'n'}`)) content = '0';
-        const ch = kind === 'lit' ? adminChange(pid, d, sh) : null, mc = ch ? null : (kind === 'lit' ? multiCell(pid, d, sh) : null);
-        return `<td class="${wkCls(c)}${ok ? ' wk-cell' : ''}${ch ? ' wk-chg' : mc ? ' wk-multi' : ''}"${ch || mc ? ` title="${esc(ch || mc)}"` : ''}${ok ? ` data-wkk="${kind}" data-wkp="${pid}" data-wkd="${d}" data-wks="${sh}"${extra || ''}` : ''}>${content}</td>`;
+        const ch = kind === 'lit' ? adminChange(pid, d, sh) : null, dbl = ch || kind !== 'lit' ? null : dblCell(pid, d, sh), mc = ch || dbl ? null : (kind === 'lit' ? multiCell(pid, d, sh) : null);
+        return `<td class="${wkCls(c)}${ok ? ' wk-cell' : ''}${ch ? ' wk-chg' : dbl ? ' wk-dbl' : mc ? ' wk-multi' : ''}"${ch || dbl || mc ? ` title="${esc(ch || dbl || mc)}"` : ''}${ok ? ` data-wkk="${kind}" data-wkp="${pid}" data-wkd="${d}" data-wks="${sh}"${extra || ''}` : ''}>${content}</td>`;
     };
     // Editable rate cell (admin only): sets the rate for this week
     // When a customer had more than one rate during the week, Payment is every day at its own rate, so it is not "Total × the Rate shown".
@@ -3635,7 +3655,7 @@ function wkSaveRate(kind, pid, raw) {
     const start = wkStartDate(), end = addDays(start, 7), sKey = fmt(start);
     rateStore().push({
         id: uid(), batch: uid(), party: kind === 'srate' ? 'buyer' : 'seller', personId: pid, rate: smR2(v), method: 'range',
-        from: fmt(start), to: fmt(end), createdAt: new Date().toISOString()
+        week: sKey, from: sKey, to: fmt(end), createdAt: new Date().toISOString()
     });
     // entries of this week must follow the new rate instead of an old saved one
     db.entries.forEach(e => {

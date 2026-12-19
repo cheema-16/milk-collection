@@ -1857,3 +1857,11 @@ body.dark .sidebar .sb-sec a.sb-out { color: #ff8a8f; } body.dark .sb-sec a.sb-o
 body.dark .wk-table td.wk-mix { background: #4a3314 !important; box-shadow: inset 0 0 0 2px #c98324; color: #ffd9a0; }
 .wk-table td.wk-mix { color: #4a2a00 !important; }
 body.dark .wk-table td.wk-mix { color: #ffd9a0 !important; }
+
+/* Red box: Admin and an employee both wrote milk here */
+.wk-table td.wk-dbl { background: #ffc9c9 !important; color: #8f0f14 !important; font-weight: 800; box-shadow: inset 0 0 0 2px #d8343a; }
+.mp-in.mp-dbl { background: #ffc9c9 !important; border-color: #d8343a !important; color: #8f0f14; font-weight: 700; }
+body.dark .wk-table td.wk-dbl { background: #6b1c20 !important; color: #ffd0d2 !important; box-shadow: inset 0 0 0 2px #ff6b72; }
+body.dark .mp-in.mp-dbl { background: #6b1c20 !important; border-color: #ff6b72 !important; color: #ffd0d2; }
+.wk-legend .lg-dbl { background: #ffc9c9; border-color: #d8343a; box-shadow: inset 0 0 0 1px #d8343a; }
+body.dark .wk-legend .lg-dbl { background: #6b1c20; border-color: #ff6b72; box-shadow: inset 0 0 0 1px #ff6b72; }

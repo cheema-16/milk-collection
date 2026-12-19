@@ -1,5 +1,5 @@
 /* ---------- Internet clock: the app trusts the online time, not the phone's clock ---------- */
-const APP_VERSION = 'v70', APP_DATE = '19 Dec 2026';
+const APP_VERSION = 'v71', APP_DATE = '19 Dec 2026';
 const CLK = (() => {
     const D = Date, KEY = 'cheemaClock';
     let st = {}; try { st = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { }
@@ -692,7 +692,7 @@ function syncModal() {
             <button class="btn red" onclick="cloud.discardFailed()">Discard these entries</button></div>` : ''}
         ${cloud.error ? `<p class="note">Last error: ${esc(cloud.error)}</p>` : ''}
         <button class="sy-btn" onclick="cloud.syncNow()">🔄 Sync Now</button>
-        <p class="sy-foot">${f ? 'Last sync activity: some uploads failed.' : n ? 'Last sync activity: waiting to upload.' : 'Last sync activity: upload completed successfully.'}<br>Route: ${esc(CLOUD.url.replace('https://', ''))} · App version: ${APP_VERSION} (13 Dec)</p>`);
+        <p class="sy-foot">${f ? 'Last sync activity: some uploads failed.' : n ? 'Last sync activity: waiting to upload.' : 'Last sync activity: upload completed successfully.'}<br>Route: ${esc(CLOUD.url.replace('https://', ''))} · App version: ${APP_VERSION} (${APP_DATE.replace(/ 20\d\d$/, "")})</p>`);
 }
 cloud.syncNow = async function () { await cloud.flush(); await cloud.pull(); if (!$('#modal').hidden) syncModal(); toast(cloud.status().text); };
 // Remove entries that the server will never accept (e.g. their customer was deleted)

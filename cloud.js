@@ -1,5 +1,5 @@
 /* ---------- Internet clock: the app trusts the online time, not the phone's clock ---------- */
-const APP_VERSION = 'v69', APP_DATE = '19 Dec 2026';
+const APP_VERSION = 'v70', APP_DATE = '19 Dec 2026';
 const CLK = (() => {
     const D = Date, KEY = 'cheemaClock';
     let st = {}; try { st = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { }

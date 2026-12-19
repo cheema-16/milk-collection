@@ -1211,6 +1211,13 @@ function saveCell(pid, date, shift, raw, fromSheet) {
     save();
 }
 
+// Manual Entry: the row of the box you are typing in is highlighted (its serial number and name), so you always see whose milk it is
+function mpMark(inp) {
+    document.querySelectorAll('#manualPage tr.mp-cur').forEach(r => r.classList.remove('mp-cur'));
+    const tr = inp && inp.closest('tr'); if (tr) tr.classList.add('mp-cur');
+}
+document.addEventListener('focusin', ev => { const i = ev.target.closest && ev.target.closest('#manualPage input.mp-in'); if (i) mpMark(i); });
+document.addEventListener('focusout', ev => { if (ev.target.closest && ev.target.closest('#manualPage input.mp-in')) mpMark(null); });
 function cellInput(pid, d, s, kind) {
     kind = kind || 'lit';
     const v = kind === 'lit' ? cellValue(pid, d, s) : (() => { const m = cellEntries(pid, d, s); return m.length ? wkNumOrEmpty(m[0][kind]) : ''; })();

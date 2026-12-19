@@ -1851,3 +1851,9 @@ body.dark .sb-sec { border-color: #2b4a3c; } body.dark .sb-sec h6 { color: #7fb5
 body.dark .sidebar .sb-sec a { color: #e4f1ea; border: 0; } body.dark .sb-sec a i { background: #1f3a2e; }
 body.dark .sidebar .sb-sec a:hover, body.dark .sidebar .sb-sec a:active { background: #1d2f27; color: #4fd08a; }
 body.dark .sidebar .sb-sec a.sb-out { color: #ff8a8f; } body.dark .sb-sec a.sb-out i { background: #3a1c1f; }
+
+.wk-table td.wk-mix { background: #ffe6c7 !important; box-shadow: inset 0 0 0 2px #f08a24; cursor: help; }
+.wk-table td.wk-mix sup { color: #c25e00; font-size: 10px; margin-left: 2px; }
+body.dark .wk-table td.wk-mix { background: #4a3314 !important; box-shadow: inset 0 0 0 2px #c98324; color: #ffd9a0; }
+.wk-table td.wk-mix { color: #4a2a00 !important; }
+body.dark .wk-table td.wk-mix { color: #ffd9a0 !important; }

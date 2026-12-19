@@ -3193,7 +3193,7 @@ function wkData() {
     const fill = people => {
         const idx = new Map(people.map((s, i) => [s.id, i]));
         const grid = people.map(() => new Array(14).fill(0));
-        const amt = people.map(() => 0), rate = people.map(() => 0);
+        const amt = people.map(() => 0), rate = people.map(() => 0), rateDay = people.map(() => ''), mix = people.map(() => new Map());
         const fat = people.map(() => new Array(14).fill(0));
         const lr = people.map(() => new Array(14).fill(0));
         const ts = people.map(() => new Array(14).fill(0));
@@ -3204,7 +3204,11 @@ function wkData() {
             const i = idx.get(e.personId), l = Number(e.litres) || 0;
             if (e.litres !== '' && e.litres != null && l === 0) zeroCells.add(`${e.personId}|${c}|${e.shift === 'afternoon' ? 'a' : 'n'}`);
             amt[i] += entryAmount(e) || 0;
-            rate[i] = entryRate(e) || rate[i];
+            // the rate shown is the one of the latest day; every rate that was really used this week is remembered
+            const er = entryRate(e) || 0;
+            if (er && e.date >= rateDay[i]) { rate[i] = er; rateDay[i] = e.date; }
+            const q = isTsSeller(e.personId) ? buyTs(e) : l;
+            if (er && q > 0) { const m = mix[i].get(er) || { q: 0, days: new Set() }; m.q += q; m.days.add(e.date); mix[i].set(er, m); }
             const af = e.shift === 'afternoon';
             (af ? aG : grid)[i][c] += l;
             (af ? aF : fat)[i][c] += (Number(e.fat) || 0) * l;
@@ -3212,7 +3216,7 @@ function wkData() {
             (af ? aT : ts)[i][c] += buyTs(e) || 0;
         });
         people.forEach((s, i) => { if (!rate[i]) rate[i] = applicableRate(s.id, todayStr()) || 0; });
-        return { grid, amt, rate, fat, lr, ts, aG, aF, aL, aT };
+        return { grid, amt, rate, fat, lr, ts, aG, aF, aL, aT, mix };
     };
     const N = fill(sellers), T = fill(tsSellers);
     // sales (admin only): one block per buyer
@@ -3247,7 +3251,7 @@ function wkData() {
         drops.push({ emp: emp.username, name: emp.name || emp.username, trips, dcol, ccol });
     });
     return {
-        zeroCells, drops, start, sellers, grid: N.grid, amt: N.amt, rate: N.rate, aGrid: N.aG,
+        zeroCells, drops, start, sellers, grid: N.grid, amt: N.amt, rate: N.rate, aGrid: N.aG, nMix: N.mix, tMix: T.mix,
         tsSellers, taGrid: T.aG, taFat: T.aF, taLr: T.aL, taTs: T.aT, tGrid: T.grid, tAmt: T.amt, tRate: T.rate, tFat: T.fat, tLr: T.lr, tTs: T.ts,
         blocks: [...blocks.values()].sort((a, b) => { const ra = Number((db.buyers.find(x => x.id === a.id) || {}).excelRow) || 1e9, rb = Number((db.buyers.find(x => x.id === b.id) || {}).excelRow) || 1e9; return ra - rb || a.name.localeCompare(b.name); })
     };
@@ -3258,7 +3262,7 @@ const wkCls = c => (c % 2 === 0 ? 'ev' : 'mo');
 
 function wkRender() {
     const pg = $('#weekPage'); if (!pg || pg.hidden) return;
-    const { zeroCells, start, sellers, grid, amt, rate, aGrid, tsSellers, taGrid, taFat, taLr, taTs, tGrid, tAmt, tRate, tFat, tLr, tTs, blocks, drops } = wkData();
+    const { zeroCells, start, sellers, grid, amt, rate, aGrid, tsSellers, taGrid, taFat, taLr, taTs, tGrid, tAmt, tRate, tFat, tLr, tTs, blocks, drops, nMix, tMix } = wkData();
     const end = addDays(start, 7);
     $('#wkLabel').textContent = `Monday evening – Monday morning · ${longDate(start)} – ${longDate(end)}`;
     // Colour guide above the table: what each colour in the boxes means (the orange and purple boxes are only seen by the Admin / counter)
@@ -3292,6 +3296,13 @@ function wkRender() {
         return `<td class="${wkCls(c)}${ok ? ' wk-cell' : ''}${ch ? ' wk-chg' : mc ? ' wk-multi' : ''}"${ch || mc ? ` title="${esc(ch || mc)}"` : ''}${ok ? ` data-wkk="${kind}" data-wkp="${pid}" data-wkd="${d}" data-wks="${sh}"${extra || ''}` : ''}>${content}</td>`;
     };
     // Editable rate cell (admin only): sets the rate for this week
+    // When a customer had more than one rate during the week, Payment is every day at its own rate, so it is not "Total × the Rate shown".
+    const mixOf = (m, ts) => {
+        if (!m || m.size < 2) return '';
+        const dn = d => parse(d).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric' });
+        return 'Different rates this week: ' + [...m.entries()].sort((a, b) => a[0] - b[0]).map(([r, x]) => `Rs ${r} → ${Math.round(x.q * 100) / 100}${ts ? ' TS' : ' L'} (${[...x.days].sort().map(dn).join(', ')})`).join(' · ') + '. Payment adds each day at its own rate.';
+    };
+    const amtTd = (v, mx, span) => `<td class="wk-amt adm-only${mx ? ' wk-mix' : ''}"${span || ''}${mx ? ` data-mix="${esc(mx)}" title="${esc(mx)}"` : ''}>${Math.round(v)}${mx ? '<sup>⚠</sup>' : ''}</td>`;
     const rateTd = (kind, pid, val, extra) => `<td class="${extra || 'wk-rate'} adm-only wk-cell" data-wkk="${kind}" data-wkp="${pid}" data-cur="${val || ''}">${val || ''}</td>`;
     const hasAf = (s, a) => s.shift === 'afternoon' || s.shift === 'all' || a.some(v => v > 0);
     // Afternoon row: milk goes in the Evening columns only; Morning columns are blocked
@@ -3304,7 +3315,7 @@ function wkRender() {
         const r = grid[i], a = aGrid[i], af = hasAf(s, a), span = af ? ' rowspan="2"' : '';
         const t = r.reduce((x, y) => x + y, 0) + a.reduce((x, y) => x + y, 0); all += t; allAmt += amt[i];
         r.forEach((v, c) => colT[c] += v + a[c]);
-        body += `<tr${mkAttr(s.id)}><td class="wk-name${isEmp() ? '' : ' wk-mkbtn'}" data-sn="${i + 1}"${isEmp() ? '' : ` data-mk="${s.id}"`}>${esc(s.name)}</td>${r.map((v, c) => cellTd(s.id, c, wkNum(v))).join('')}<td class="wk-tot"${span}>${t ? t.toFixed(1) : '0.0'}</td>${rateTd('rate', s.id, rate[i]).replace('<td ', '<td' + span + ' ')}<td class="wk-amt adm-only"${span}>${Math.round(amt[i])}</td></tr>`;
+        body += `<tr${mkAttr(s.id)}><td class="wk-name${isEmp() ? '' : ' wk-mkbtn'}" data-sn="${i + 1}"${isEmp() ? '' : ` data-mk="${s.id}"`}>${esc(s.name)}</td>${r.map((v, c) => cellTd(s.id, c, wkNum(v))).join('')}<td class="wk-tot"${span}>${t ? t.toFixed(1) : '0.0'}</td>${rateTd('rate', s.id, rate[i]).replace('<td ', '<td' + span + ' ')}${amtTd(amt[i], mixOf(nMix[i], false), span)}</tr>`;
         if (af) body += `<tr${mkAttr(s.id, 'wk-afr')}><td class="wk-name"><span class="wk-nm">${esc(s.name)}</span> <span class="wk-aft">· دوپہر</span></td>${a.map((v, c) => c % 2 ? blk(c) : cellTd(s.id, c, wkNum(v), 'lit', '', 'afternoon')).join('')}</tr>`;
     });
     if (!sellers.length) body = '<tr><td colspan="18" style="padding:20px;text-align:center">No customers yet</td></tr>';
@@ -3327,7 +3338,7 @@ function wkRender() {
             tsBlock += tsRow('Fat', l.map((v, c) => cellTd(s.id, c, v ? (tFat[i][c] / v).toFixed(1) : '', 'fat')), 'wk-b-fat') + tailEmpty;
             const lrTail = af ? tailEmpty : '<td class="wk-tot wk-lbl">Total TS</td><td class="wk-lbl adm-only">Rate / TS</td><td class="wk-lbl adm-only">Payment</td></tr>';
             tsBlock += tsRow('LR', l.map((v, c) => cellTd(s.id, c, v ? (tLr[i][c] / v).toFixed(1) : '', 'lr')), 'wk-b-lr') + lrTail;
-            const tsTail = `<td class="wk-tot">${wkTs(ts) || '0.00'}</td>${rateTd('rate', s.id, tRate[i])}<td class="wk-amt adm-only">${Math.round(tAmt[i])}</td></tr>`;
+            const tsTail = `<td class="wk-tot">${wkTs(ts) || '0.00'}</td>${rateTd('rate', s.id, tRate[i])}${amtTd(tAmt[i], mixOf(tMix[i], true))}</tr>`;
             tsBlock += tsRow('TS', tTs[i].map((v, c) => `<td class="${wkCls(c)}">${wkTs(v)}</td>`), 'wk-b-ts') + (af ? tailEmpty : tsTail);
             if (af) {
                 const bl = (c, fn) => c % 2 ? blk(c) : fn(c);
@@ -3710,6 +3721,8 @@ function wkMarkClick(id) {
 // Delegated: one listener for the whole sheet
 document.addEventListener('click', ev => {
     if (ev.target.closest && ev.target.closest('#wkRateBtn')) { wk.showRate = !wk.showRate; applyRateCol(); return; }
+    const mx = ev.target.closest && ev.target.closest('#weekPage td[data-mix]');
+    if (mx) { toast(mx.dataset.mix); return; }
     const nm = ev.target.closest && ev.target.closest('#weekPage td[data-mk]');
     if (nm) { if (wkOpenCell) wkCloseCell(true); wkMarkClick(nm.dataset.mk); return; }
     const td = ev.target.closest && ev.target.closest('#weekPage td[data-wkp]');

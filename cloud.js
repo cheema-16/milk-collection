@@ -1,5 +1,5 @@
 /* ---------- Internet clock: the app trusts the online time, not the phone's clock ---------- */
-const APP_VERSION = 'v71', APP_DATE = '19 Dec 2026';
+const APP_VERSION = 'v73', APP_DATE = '24 Dec 2026';
 const CLK = (() => {
     const D = Date, KEY = 'cheemaClock';
     let st = {}; try { st = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { }
@@ -751,15 +751,54 @@ cloud.chSync = async function () {
     } finally { cloud.chBusy = false; if (cloud.chAgain) { cloud.chAgain = false; setTimeout(cloud.chSync, 50); } }
 };
 
+/* ----- Chiller Record (dips + litres): kept in the online table "chiller_log" (SQL 012). Admin only, same on every phone / laptop ----- */
+cloud.chLogSync = async function () {
+    if (cloud.noChLog && Date.now() - cloud.noChLog < 60000) return;
+    if (!cloud.auth || !navigator.onLine || cloud.role() !== 'admin') return;
+    if (cloud.clBusy) { cloud.clAgain = true; return; }
+    cloud.clBusy = true;
+    const J = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } };
+    const put = (k, v) => { if (v.length) localStorage.setItem(k, JSON.stringify(v)); else localStorage.removeItem(k); };
+    try {
+        let log = J('cheemaChillerLog', []);
+        if (!localStorage.getItem('cheemaChillerLogSeeded')) { localStorage.setItem('cheemaChillerLogDirty', JSON.stringify(log.map(e => e.id))); localStorage.setItem('cheemaChillerLogSeeded', '1'); }   // records made before this update are uploaded once
+        const dirty = [...new Set(J('cheemaChillerLogDirty', []))], dels = [...new Set(J('cheemaChillerLogDel', []))].filter(id => !log.some(e => e.id === id));
+        const now = new Date().toISOString();
+        const body = log.filter(e => dirty.includes(e.id)).map(e => ({ id: e.id, data: e, deleted: false, updated_at: now }))
+            .concat(dels.map(id => ({ id, data: {}, deleted: true, updated_at: now })));
+        if (body.length) {
+            const r = await api('POST', '/rest/v1/chiller_log?on_conflict=id', body, UPSERT); if (!r.ok) throw r;
+            const sent = new Set(body.map(b => b.id));
+            put('cheemaChillerLogDirty', J('cheemaChillerLogDirty', []).filter(id => !sent.has(id)));
+            put('cheemaChillerLogDel', J('cheemaChillerLogDel', []).filter(id => !sent.has(id)));
+        }
+        const rows = await fetchAll('/rest/v1/chiller_log?select=*&order=id');
+        cloud.noChLog = 0; cloud.clStatus = { ok: true, at: Date.now() };
+        // merge by id: new online records come in, records deleted anywhere go away; own unsent changes are kept
+        log = J('cheemaChillerLog', []);
+        const stillDirty = new Set(J('cheemaChillerLogDirty', [])), stillDel = new Set(J('cheemaChillerLogDel', []));
+        const have = new Map(log.map(e => [e.id, e])); let changed = false;
+        rows.forEach(r => {
+            if (r.deleted) { if (have.has(r.id) && !stillDirty.has(r.id)) { have.delete(r.id); changed = true; } }
+            else if (r.data && r.data.id && !have.has(r.id) && !stillDel.has(r.id)) { have.set(r.id, r.data); changed = true; }
+        });
+        if (changed) { localStorage.setItem('cheemaChillerLog', JSON.stringify([...have.values()])); if (window.chLogReload) window.chLogReload(); }
+    } catch (r) {
+        const missing = r && (r.status === 404 || /relation|schema cache|does not exist/i.test(String(r.error || '')));
+        if (missing) cloud.noChLog = Date.now();
+        cloud.clStatus = { ok: false, at: Date.now(), msg: missing ? 'The online table is missing. Run 012_chiller_log.sql in Supabase.' : 'Record not shared online yet.' };
+    } finally { cloud.clBusy = false; if (cloud.clAgain) { cloud.clAgain = false; setTimeout(cloud.chLogSync, 50); } }
+};
+
 cloud.start = function () {
     cloud.paint();
     cloud.sync.failed = [];      // give earlier rejected items another chance (a server rule may have been fixed)
     cloud.queueDiff();
-    cloud.flush().then(() => cloud.pull()).then(() => cloud.chSync());
+    cloud.flush().then(() => cloud.pull()).then(() => cloud.chSync()).then(() => cloud.chLogSync());
     if (cloud.timer) return;
     cloud.timer = setInterval(async () => {
         if (!cloud.auth || document.hidden || !navigator.onLine) return;
-        await cloud.flush(); await cloud.pull(); await cloud.chSync();
+        await cloud.flush(); await cloud.pull(); await cloud.chSync(); await cloud.chLogSync();
     }, 20000);
 };
 window.addEventListener('online', () => { cloud.paint(); if (cloud.auth) { cloud.flush().then(() => cloud.pull()); } });

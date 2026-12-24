@@ -32,8 +32,33 @@ const curEmp = () => (isEmp() ? (db.employees || []).find(e => e.username === se
 // Counter / shop staff: an employee login that sees all customers and can enter trips for every employee
 const isCounter = () => isEmp() && !!(session.counter || (curEmp() || {}).counter);
 const empShifts = () => { const e = curEmp(); if (isCounter()) return SHIFT_SETS.all; return e ? (SHIFT_SETS[e.shift] || SHIFT_SETS.both) : ['morning', 'evening']; };
-const scopeSellers = () => { const e = curEmp(); return (!isEmp() || isCounter()) ? db.sellers : db.sellers.filter(s => e && (e.customers || []).includes(s.id)); };
-const inScope = pid => !isEmp() || scopeSellers().some(s => s.id === pid);
+// A deleted customer is not removed: he is marked with the last day (endedOn) and stays in the weeks up to that day, so old data keeps its name.
+// scopeSellers()            -> customers who are active now
+// scopeSellers(from, to)    -> also the ones who left on/after `from` (the days being shown are from..to)
+// Customers deleted by older versions (milk entries still exist, the customer does not) come back as read-only "ghosts" from their entries.
+let ghostKey = '', ghostList = [];
+function ghostSellers() {
+    const key = db.entries.length + '|' + db.sellers.length + '|' + db.buyers.length;
+    if (key === ghostKey) return ghostList;
+    const known = new Set(db.sellers.map(s => s.id).concat(db.buyers.map(b => b.id))), g = new Map();
+    db.entries.forEach(e => {
+        if (e.type !== 'buy' || !e.personId || known.has(e.personId)) return;
+        const x = g.get(e.personId) || { id: e.personId, name: e.sellerName || 'Deleted customer', shift: 'both', type: 'normal', advance: 0, ghost: true, startOn: e.date, endedOn: e.date };
+        if (e.date < x.startOn) x.startOn = e.date; if (e.date > x.endedOn) x.endedOn = e.date;
+        if (Number(e.fat) > 0 || Number(e.lr) > 0) x.type = 'ts';
+        g.set(e.personId, x);
+    });
+    ghostKey = key; ghostList = [...g.values()]; return ghostList;
+}
+const scopeBase = () => { const e = curEmp(); return (!isEmp() || isCounter()) ? db.sellers : db.sellers.filter(s => e && (e.customers || []).includes(s.id)); };
+const scopeSellers = (from, to) => {
+    const live = scopeBase().filter(s => !s.endedOn || (from && s.endedOn >= from));
+    if (!from || (isEmp() && !isCounter())) return live;
+    return live.concat(ghostSellers().filter(s => s.endedOn >= from && (!to || s.startOn <= to)));
+};
+const liveSellers = () => db.sellers.filter(s => !s.endedOn);
+const endTag = s => s && s.endedOn ? ` <small class="ended-tag" title="Deleted on ${shortDate(s.endedOn)}">· left ${parse(s.endedOn).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</small>` : '';
+const inScope = pid => !isEmp() || scopeBase().some(s => s.id === pid);
 // Employees see only their own purchase entries; the Admin and counter accounts see everything
 const scopeEntries = list => {
     if (!isEmp()) return list;
@@ -97,7 +122,7 @@ function render() {
     const total = sum(buy, e => e.litres);
     $('#heroTotal').textContent = lit(total);
     $('#heroSub').textContent = 'Milk collected · ' + r.short.toLowerCase();
-    $('#stCustomers').textContent = isEmp() ? scopeSellers().length : db.sellers.length;
+    $('#stCustomers').textContent = isEmp() ? scopeSellers().length : liveSellers().length;
     $('#stCustLbl').textContent = isEmp() ? 'My Customers' : 'Total Customers';
     $('#stMorning').textContent = lit(sum(buy.filter(e => e.shift === 'morning'), e => e.litres));
     $('#stEvening').textContent = lit(sum(buy.filter(e => e.shift === 'evening'), e => e.litres));
@@ -243,7 +268,16 @@ function addPerson() {
     save(); render(); peopleModal('buyer'); toast('Saved ✔');
 }
 function delPerson(kind, id) {
-    if (!confirm('Delete this record?')) return;
+    if (kind === 'seller') {
+        const s = db.sellers.find(p => p.id === id); if (!s) return;
+        if (db.entries.some(e => e.personId === id)) {
+            if (!confirm(`Delete ${s.name}?\n\nHis old milk records stay in the old weeks. He is removed from ${shortDate(todayStr())} onwards (today's records stay too).`)) return;
+            s.endedOn = todayStr(); delete s.excelRow;
+            rowsNormalize(); save(); render(); peopleModal(kind); toast('Customer deleted. Old records are kept.');
+            return;
+        }
+        if (!confirm('Delete this customer?')) return;
+    } else if (!confirm('Delete this record?')) return;
     if (kind === 'seller') db.sellers = db.sellers.filter(p => p.id !== id); else db.buyers = db.buyers.filter(p => p.id !== id);
     rowsNormalize();
     save(); render(); peopleModal(kind);
@@ -709,7 +743,7 @@ function xlRowCheck(raw) {
     return { row: n };
 }
 const rowOrder = (a, b) => (Number(a.excelRow) || 1e9) - (Number(b.excelRow) || 1e9);
-const rowGroup = grp => (grp === 'buyer' ? db.buyers.slice() : db.sellers.filter(x => (x.type === 'ts') === (grp === 'ts'))).sort(rowOrder);
+const rowGroup = grp => (grp === 'buyer' ? db.buyers.slice() : liveSellers().filter(x => (x.type === 'ts') === (grp === 'ts'))).sort(rowOrder);
 function rowsNormalize() {
     let changed = false;
     ['normal', 'ts', 'buyer'].forEach(g => rowGroup(g).forEach((x, i) => { if (Number(x.excelRow) !== i + 1) { x.excelRow = i + 1; changed = true; } }));
@@ -743,10 +777,21 @@ const rowBox = (grp, p) => `<td><input class="xl-row" type="number" inputmode="n
 function renameModal(kind, id) {
     const p = (kind === 'seller' ? db.sellers : db.buyers).find(x => x.id === id); if (!p) return;
     const back = kind === 'seller' ? 'sellerModal()' : "peopleModal('buyer')";
-    openModal(kind === 'seller' ? '✏️ Edit Customer' : '✏️ Edit Seller', `
+    const full = kind === 'seller';
+    openModal(full ? '✏️ Edit Customer' : '✏️ Edit Seller', `
         <form onsubmit="return renamePerson(event,'${kind}','${id}')" novalidate>
-            <div class="field"><label for="rnName">${kind === 'seller' ? 'Customer' : 'Seller'} Name <i>*</i></label>
+            <div class="field"><label for="rnName">${full ? 'Customer' : 'Seller'} Name <i>*</i></label>
                 <input id="rnName" value="${esc(p.name)}" autocomplete="off" oninput="$('#eRnName').textContent=''"><small class="err" id="eRnName"></small></div>
+            ${full ? `
+            <div class="field"><label for="rnShift">Milk Collection Shift <i>*</i></label>
+                <select id="rnShift">${Object.entries(SHIFTS).map(([k, v]) => `<option value="${k}"${(p.shift || 'both') === k ? ' selected' : ''}>${v}</option>`).join('')}</select></div>
+            <div class="field"><label for="rnType">Payment Type <i>*</i></label>
+                <select id="rnType" onchange="$('#eRnType').textContent=''">
+                    <option value="normal"${p.type === 'ts' ? '' : ' selected'}>Normal — litres × rate</option>
+                    <option value="ts"${p.type === 'ts' ? ' selected' : ''}>TS — Fat + LR, amount = TS × rate</option>
+                </select><small class="err" id="eRnType"></small></div>
+            <div class="field"><label for="rnRow">Row No. <small>(position in the list)</small></label>
+                <input id="rnRow" type="number" inputmode="numeric" min="1" max="1000" value="${p.excelRow || ''}" autocomplete="off" oninput="$('#eRnRow').textContent=''"><small class="err" id="eRnRow"></small></div>` : ''}
             <div class="sm-actions"><button type="button" class="btn ghost" onclick="${back}">Cancel</button><button type="submit" class="btn green">💾 Save</button></div>
         </form>`);
     const i = $('#rnName'); if (i) { i.focus(); i.select(); }
@@ -756,7 +801,23 @@ function renamePerson(ev, kind, id) {
     const p = (kind === 'seller' ? db.sellers : db.buyers).find(x => x.id === id); if (!p) return false;
     const name = $('#rnName').value.trim().replace(/\s+/g, ' ');
     if (name.length < 2) { $('#eRnName').textContent = 'Name is required'; return false; }
-    if (name !== p.name) { p.name = name; save(); render(); toast('Name updated ✔'); }
+    let changed = name !== p.name;
+    if (kind === 'seller') {
+        const shift = $('#rnShift').value, type = $('#rnType').value === 'ts' ? 'ts' : 'normal';
+        const xl = xlRowCheck($('#rnRow').value);
+        if (xl.error) { $('#eRnRow').textContent = xl.error; return false; }
+        const oldType = p.type === 'ts' ? 'ts' : 'normal';
+        if (type !== oldType && type === 'ts') {
+            const own = db.entries.filter(e => e.type === 'buy' && e.personId === id).length;
+            if (own) { $('#eRnType').textContent = 'Cannot switch to TS: this customer already has ' + own + ' milk ' + (own === 1 ? 'entry' : 'entries') + '.'; return false; }
+        }
+        if (shift !== (p.shift || 'both')) { p.shift = shift; changed = true; }
+        if (type !== oldType) { p.type = type; delete p.excelRow; rowInsert(type, p, xl.row); changed = true; }
+        else if (xl.row && xl.row !== Number(p.excelRow)) { rowInsert(type, p, xl.row); changed = true; }
+        p.name = name;
+        rowsNormalize();
+    } else p.name = name;
+    if (changed) { save(); render(); toast('Saved ✔'); }
     if (kind === 'seller') sellerModal(); else peopleModal('buyer');
     return false;
 }
@@ -767,10 +828,10 @@ function sellerListHtml() {
         ${list.map(s => `<tr data-sid="${s.id}">${dragCell(s.name)}<td>${esc(s.name)}</td><td>${esc(SHIFTS[s.shift] || '-')}</td>
             <td><button type="button" class="badge ${s.type === 'ts' ? 'sell' : 'buy'}" style="border:0;cursor:pointer" title="Click to change the payment type" onclick="setSellerType('${s.id}','${s.type === 'ts' ? 'normal' : 'ts'}')">${s.type === 'ts' ? 'TS' : 'Normal'}</button></td>
             ${rowBox(grp, s)}
-            <td class="act-cell"><button class="ed" title="Edit name" onclick="renameModal('seller','${s.id}')">✏️</button><button class="del" onclick="delPerson('seller','${s.id}')">✕</button></td></tr>`).join('') || `<tr><td colspan="6">${none}</td></tr>`}
+            <td class="act-cell"><button class="ed" title="Edit customer" onclick="renameModal('seller','${s.id}')">✏️</button><button class="del" onclick="delPerson('seller','${s.id}')">✕</button></td></tr>`).join('') || `<tr><td colspan="6">${none}</td></tr>`}
         </tbody></table></div>`;
     const normal = rowGroup('normal'), ts = rowGroup('ts');
-    return `<h4 class="list-title">Saved Customers (${db.sellers.length})</h4>
+    return `<h4 class="list-title">Saved Customers (${liveSellers().length})</h4>
         <h5 class="list-sub">Normal Customers (${normal.length})</h5>${table('normal', normal, 'No customers yet')}
         <h5 class="list-sub">TS Customers (${ts.length})</h5>${table('ts', ts, 'No TS customers')}`;
 }
@@ -1050,7 +1111,7 @@ const MSH = { morning: '🌅 Morning', evening: '🌇 Evening' };
 
 const activeShifts = () => ['morning', 'evening'].filter(s => manual[s]);
 // TS customers are entered from Buy Milk (Fat + LR), so the litres register does not list them
-const manualSellers = () => scopeSellers().filter(s => s.type !== 'ts');
+const manualSellers = (from, to) => scopeSellers(from, to).filter(s => s.type !== 'ts');
 // The 7-day register follows the Weekly Sheet: Monday evening -> next Monday morning (ws = the Monday the week starts on)
 function manualCols() {
     const act = activeShifts();
@@ -1138,7 +1199,11 @@ function cellValue(pid, d, s) {
 const colShifts = s => s === 'evening' ? ['evening', 'afternoon'] : [s];
 const sumCell = (d, s, ts) => sum(liveList(db.entries).filter(e => e.type === 'buy' && e.date === d && colShifts(s).includes(e.shift) && inScope(e.personId) && visE(e) && isTsSeller(e.personId) === !!ts), e => e.litres);
 // Employees may edit only today's entries, for their own shift and assigned customers
-const canEditCell = (pid, d, s) => !isEmp() || (dayOk(d) && empShifts().includes(s) && inScope(pid));
+const canEditCell = (pid, d, s) => {
+    const p = db.sellers.find(x => x.id === pid);
+    if (!p || (p.endedOn && d > p.endedOn)) return false;       // a customer who has left gets no new milk after his last day
+    return !isEmp() || (dayOk(d) && empShifts().includes(s) && inScope(pid));
+};
 
 function cleanNum(s) {
     let t = s.replace(/[^0-9.]/g, '');
@@ -1217,6 +1282,19 @@ function mpMark(inp) {
     const tr = inp && inp.closest('tr'); if (tr) tr.classList.add('mp-cur');
 }
 document.addEventListener('focusin', ev => { const i = ev.target.closest && ev.target.closest('#manualPage input.mp-in'); if (i) mpMark(i); });
+// Weekly Sheet: the row you are typing in (serial + name) gets a light colour, like Manual Entry
+function wkMark(inp) {
+    document.querySelectorAll('#weekPage tr.wk-cur').forEach(r => r.classList.remove('wk-cur'));
+    let tr = inp && inp.closest('tr'); if (!tr) return;
+    tr.classList.add('wk-cur');
+    if (/wk-b-(fat|lr|ts)\b/.test(tr.className)) {      // TS customer: Fat / LR rows also colour the customer's name row
+        let p = tr.previousElementSibling;
+        while (p && !p.classList.contains('wk-b-name')) p = p.previousElementSibling;
+        if (p) p.classList.add('wk-cur');
+    }
+}
+document.addEventListener('focusin', ev => { const i = ev.target.closest && ev.target.closest('#weekPage input.wk-in'); if (i) wkMark(i); });
+document.addEventListener('focusout', ev => { if (ev.target.closest && ev.target.closest('#weekPage input.wk-in')) wkMark(null); });
 document.addEventListener('focusout', ev => { if (ev.target.closest && ev.target.closest('#manualPage input.mp-in')) mpMark(null); });
 function cellInput(pid, d, s, kind) {
     kind = kind || 'lit';
@@ -1326,8 +1404,9 @@ function renderManual() {
         ? `7-Day Register · Mon evening ${shortDate(manual.ws)} – Mon morning ${shortDate(fmt(addDays(parse(manual.ws), 7)))}`
         : parse(manual.date).toLocaleDateString('en-GB', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' });
 
-    const sellers = manualSellers();
-    const tsList = scopeSellers().filter(p => p.type === 'ts');
+    const mFrom = manual.week ? manual.ws : manual.date, mTo = manual.week ? fmt(addDays(parse(manual.ws), 7)) : manual.date;
+    const sellers = manualSellers(mFrom, mTo);
+    const tsList = scopeSellers(mFrom, mTo).filter(p => p.type === 'ts');
     const week = manual.week, evOn = shifts.includes('evening');
     const dl = d => parse(d).toLocaleDateString('en-GB', { weekday: 'short' }) + '<br>' + parse(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
     const canAft = !isEmp() || empShifts().includes('afternoon');
@@ -1351,13 +1430,13 @@ function renderManual() {
 
     // normal customers
     const normalRows = sellers.map((p, i) => {
-        let h = `<tr>${sn(i + 1)}${nameTd(esc(p.name))}${cells(p, 'lit')}${tail(p)}</tr>`;
+        let h = `<tr>${sn(i + 1)}${nameTd(esc(p.name) + endTag(p))}${cells(p, 'lit')}${tail(p)}</tr>`;
         if (hasAft(p)) h += `<tr class="mp-aft">${sn('')}${nameTd(esc(p.name) + ' · دوپہر', 'mp-aftname')}${cells(p, 'lit', true)}${week ? '<td></td>' : ''}</tr>`;
         return h;
     }).join('');
     // TS customers: litres + Fat + LR for every shift
     const tsRows = tsList.map((p, i) => {
-        const set = aft => `<tr class="${aft ? 'mp-aft' : 'mp-tsn'}">${sn(aft ? '' : sellers.length + i + 1)}${nameTd(esc(p.name) + (aft ? ' · دوپہر' : ''), aft ? 'mp-aftname' : '')}${cells(p, 'lit', aft)}${week ? (aft ? '<td></td>' : rowTot(p)) : ''}</tr>
+        const set = aft => `<tr class="${aft ? 'mp-aft' : 'mp-tsn'}">${sn(aft ? '' : sellers.length + i + 1)}${nameTd(esc(p.name) + (aft ? ' · دوپہر' : endTag(p)), aft ? 'mp-aftname' : '')}${cells(p, 'lit', aft)}${week ? (aft ? '<td></td>' : rowTot(p)) : ''}</tr>
             <tr class="mp-sub">${sn('')}${nameTd('Fat', 'mp-sublbl')}${cells(p, 'fat', aft)}${week ? '<td></td>' : ''}</tr>
             <tr class="mp-sub">${sn('')}${nameTd('LR', 'mp-sublbl')}${cells(p, 'lr', aft)}${week ? '<td></td>' : ''}</tr>`;
         return set(false) + (hasAft(p) ? set(true) : '');
@@ -1376,7 +1455,7 @@ function renderManual() {
     const saleTable = isEmp() ? '' : (db.buyers.length
         ? `<h3 class="mp-sec mp-sec-sale">🛒 Sellers (Sale) <small>litres · Fat · LR</small></h3><table class="mp-table mp-sale${week ? ' mp-reg' : ''}">${head().replace('Customer Name', 'Seller Name').replace('>Customer<', '>Seller<')}<tbody>${saleRows}</tbody>${saleFoot}</table>`
         : `<h3 class="mp-sec mp-sec-sale">🛒 Sellers (Sale)</h3><p style="padding:6px 4px 14px">No sellers yet. <button class="btn" onclick="actions.buyer()">➕ Add Seller</button></p>`);
-    const empty = scopeSellers().length === 0;
+    const empty = scopeSellers(mFrom, mTo).length === 0;
     const normalTable = sellers.length ? `<table class="mp-table${week ? ' mp-reg' : ''}">${head()}<tbody>${normalRows}</tbody>${foot(0)}</table>` : '';
     const tsTable = tsList.length ? `<h3 class="mp-sec">⚗️ TS Customers <small>litres · Fat · LR</small></h3><table class="mp-table mp-ts${week ? ' mp-reg' : ''}">${head()}<tbody>${tsRows}</tbody>${foot(1)}</table>` : '';
     let table;
@@ -1556,7 +1635,7 @@ const rateStore = () => (db.rates = db.rates || []);
 const RM_METHODS = { range: 'Date Range', single: 'Single Date', daily: 'Daily', permanent: 'Permanent' };
 
 let rmParty = 'seller'; // 'seller' = purchase rates, 'buyer' = sale rates
-const rmPeople = () => rmParty === 'buyer' ? db.buyers : db.sellers;
+const rmPeople = () => rmParty === 'buyer' ? db.buyers : liveSellers();
 
 function rmSetParty(p) {
     rmParty = p;
@@ -1896,6 +1975,9 @@ const CHL_KEY = 'cheemaChillerLog';
 let chRecWk = '';                                   // Monday of the week shown in the record
 const r2 = n => Math.round(n * 100) / 100;
 function chLogLoad() { try { const a = JSON.parse(localStorage.getItem(CHL_KEY)); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
+const chLogMark = (key, id) => { try { const l = JSON.parse(localStorage.getItem(key)) || []; l.push(id); localStorage.setItem(key, JSON.stringify(l)); } catch (e) { } };
+const chLogPush = () => { if (typeof cloud !== 'undefined' && cloud.chLogSync) cloud.chLogSync(); };
+window.chLogReload = () => { if (!chAdmin()) return; chRenderToday(); if ($('#chRecView') && !$('#chRecView').hidden) chRecRender(); };
 function chLogSave(a) { try { localStorage.setItem(CHL_KEY, JSON.stringify(a)); return true; } catch (e) { toast('Could not save on this phone'); return false; } }
 const chTime = t => { const m = /^(\d{1,2}):(\d{2})/.exec(t || ''); if (!m) return ''; const h = Number(m[1]); return `${h % 12 || 12}:${m[2]} ${h >= 12 ? 'PM' : 'AM'}`; };
 const chMonday = ds => { const d = parse(ds); return fmt(addDays(d, -((d.getDay() + 6) % 7))); };
@@ -1906,6 +1988,7 @@ function chLogAdd() {
     const now = new Date(), a = chLogLoad();
     a.push({ id: uid(), date: fmt(now), time: `${pad(now.getHours())}:${pad(now.getMinutes())}`, cid: c.id, cname: c.name, reading: Number($('#chDeep').value), litres: r.litres, by: session ? session.user : '' });
     if (!chLogSave(a)) return;
+    chLogMark('cheemaChillerLogDirty', a[a.length - 1].id); chLogPush();
     toast(`Added ${r.litres} L to today's record`);
     $('#chDeep').value = ''; $('#chResult').hidden = true; $('#chAdd').disabled = true;
     chRenderToday(); $('#chDeep').focus();
@@ -1914,7 +1997,7 @@ const chCanDel = e => session && (session.role === 'admin' || (e.by === session.
 async function chLogDel(id) {
     const a = chLogLoad(), e = a.find(x => x.id === id); if (!e || !chCanDel(e)) return;
     if (!(await cloud.ask({ title: 'Delete this record?', text: `${e.cname} · reading ${e.reading} · ${e.litres} L`, ok: 'Delete', cancel: 'Cancel' }))) return;
-    if (chLogSave(a.filter(x => x.id !== id))) { toast('Deleted'); chRenderToday(); if (!$('#chRecView').hidden) chRecRender(); }
+    if (chLogSave(a.filter(x => x.id !== id))) { chLogMark('cheemaChillerLogDel', id); chLogPush(); toast('Deleted'); chRenderToday(); if (!$('#chRecView').hidden) chRecRender(); }
 }
 const chRow = e => `<div class="ch-rec-row"><span class="t">${chTime(e.time)}</span><span class="n">Dip: <b class="dp">${e.reading}</b></span><b>${r2(e.litres)} L</b>${chCanDel(e) ? `<button type="button" class="x" title="Delete" onclick="chLogDel('${e.id}')">✕</button>` : '<i></i>'}</div>`;
 // entries grouped by chiller: each chiller shows its dips and its own litres total
@@ -1932,7 +2015,7 @@ function chRenderToday() {
 function chRecShow() {
     if (!chAdmin()) return;
     $('#chListView').hidden = true; $('#chCalcView').hidden = true; $('#chRecView').hidden = false;
-    chRecWk = chMonday(todayStr()); chRecRender(); window.scrollTo(0, 0);
+    chRecWk = chMonday(todayStr()); chRecRender(); window.scrollTo(0, 0); chLogPush();
 }
 function chRecMove(n) { chRecWk = n === 0 ? chMonday(todayStr()) : fmt(addDays(parse(chRecWk), 7 * n)); chRecRender(); }
 function chRecRender() {
@@ -2273,7 +2356,7 @@ function renderPay() {
     $('#pmSettle').textContent = st ? '↩ Undo Settle' : '✔ Week Settle';
 
     const cur = $('#pmAdvSeller').value;
-    $('#pmAdvSeller').innerHTML = '<option value="">-- Select farmer --</option>' + db.sellers.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('');
+    $('#pmAdvSeller').innerHTML = '<option value="">-- Select farmer --</option>' + liveSellers().map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('');
     $('#pmAdvSeller').value = db.sellers.some(s => s.id === cur) ? cur : '';
 
     const hist = advStore().slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 25);
@@ -2445,16 +2528,16 @@ function empModal() {
 
             <div class="field"><label class="rm-check" style="gap:8px"><input type="checkbox" id="empCounter" onchange="empCounterToggle()"><span class="rm-name"><b>Counter / Shop account</b><br><small>Can enter milk of ALL customers (TS and normal) and the trips of ALL employees. Cannot see rates or money.</small></span></label></div>
             <div class="field" id="empCustField"><label>Assigned Customers <i>*</i></label>
-                ${db.sellers.length ? `
+                ${liveSellers().length ? `
                 <input id="empSearch" type="search" placeholder="🔍 Customer search..." autocomplete="off" oninput="empFilter()">
                 <div class="rm-box">
                     <label class="rm-check rm-all"><input type="checkbox" id="empAll" onchange="empSelectAll(this.checked)"><span class="rm-name">Select All</span></label>
                     <div class="rm-list" id="empList">
-                        ${db.sellers.map(s => `<label class="rm-check" data-name="${esc(s.name.toLowerCase())}">
+                        ${liveSellers().map(s => `<label class="rm-check" data-name="${esc(s.name.toLowerCase())}">
                             <input type="checkbox" class="emp-cb" value="${s.id}" onchange="empSync()"><span class="rm-name">${esc(s.name)}${s.type === 'ts' ? ' <span class="ts-tag">TS</span>' : ''}</span></label>`).join('')}
                     </div>
                 </div>
-                <small class="emp-hint" id="empCount">0 / ${db.sellers.length} customers selected</small>`
+                <small class="emp-hint" id="empCount">0 / ${liveSellers().length} customers selected</small>`
                 : '<small class="emp-hint">No customers saved yet. Add a customer first.</small>'}
                 <small class="err" id="empErrCust"></small></div>
 
@@ -2556,7 +2639,7 @@ function empEditModal(id) {
                 <div class="rm-box">
                     <label class="rm-check rm-all"><input type="checkbox" id="empAll" onchange="empSelectAll(this.checked)"><span class="rm-name">Select All</span></label>
                     <div class="rm-list" id="empList">
-                        ${db.sellers.map(s => `<label class="rm-check" data-name="${esc(s.name.toLowerCase())}">
+                        ${liveSellers().map(s => `<label class="rm-check" data-name="${esc(s.name.toLowerCase())}">
                             <input type="checkbox" class="emp-cb" value="${s.id}" ${(e.customers || []).includes(s.id) ? 'checked' : ''} onchange="empSync()"><span class="rm-name">${esc(s.name)}${s.type === 'ts' ? ' <span class="ts-tag">TS</span>' : ''}</span></label>`).join('')}
                     </div>
                 </div>
@@ -3203,7 +3286,7 @@ function wkData() {
         const ra = Number(a.excelRow) || 1e9, rb = Number(b.excelRow) || 1e9;
         return ra - rb || String(a.name).localeCompare(String(b.name));
     };
-    const scope = scopeSellers().slice();
+    const scope = scopeSellers(sKey, fmt(addDays(parse(sKey), 7))).slice();
     // Normal customers stay in the main table; TS customers get their own block below it
     const sellers = scope.filter(s => s.type !== 'ts').sort(order);
     const tsSellers = scope.filter(s => s.type === 'ts').sort(order);
@@ -3342,7 +3425,7 @@ function wkRender() {
         const r = grid[i], a = aGrid[i], af = hasAf(s, a), span = af ? ' rowspan="2"' : '';
         const t = r.reduce((x, y) => x + y, 0) + a.reduce((x, y) => x + y, 0); all += t; allAmt += amt[i];
         r.forEach((v, c) => colT[c] += v + a[c]);
-        body += `<tr${mkAttr(s.id)}><td class="wk-name${isEmp() ? '' : ' wk-mkbtn'}" data-sn="${i + 1}"${isEmp() ? '' : ` data-mk="${s.id}"`}>${esc(s.name)}</td>${r.map((v, c) => cellTd(s.id, c, wkNum(v))).join('')}<td class="wk-tot"${span}>${t ? t.toFixed(1) : '0.0'}</td>${rateTd('rate', s.id, rate[i]).replace('<td ', '<td' + span + ' ')}${amtTd(amt[i], mixOf(nMix[i], false), span)}</tr>`;
+        body += `<tr${mkAttr(s.id)}><td class="wk-name${isEmp() ? '' : ' wk-mkbtn'}" data-sn="${i + 1}"${isEmp() ? '' : ` data-mk="${s.id}"`}>${esc(s.name)}${endTag(s)}</td>${r.map((v, c) => cellTd(s.id, c, wkNum(v))).join('')}<td class="wk-tot"${span}>${t ? t.toFixed(1) : '0.0'}</td>${rateTd('rate', s.id, rate[i]).replace('<td ', '<td' + span + ' ')}${amtTd(amt[i], mixOf(nMix[i], false), span)}</tr>`;
         if (af) body += `<tr${mkAttr(s.id, 'wk-afr')}><td class="wk-name"><span class="wk-nm">${esc(s.name)}</span> <span class="wk-aft">· دوپہر</span></td>${a.map((v, c) => c % 2 ? blk(c) : cellTd(s.id, c, wkNum(v), 'lit', '', 'afternoon')).join('')}</tr>`;
     });
     if (!sellers.length) body = '<tr><td colspan="18" style="padding:20px;text-align:center">No customers yet</td></tr>';
@@ -3361,7 +3444,7 @@ function wkRender() {
             l.forEach((v, c) => { tsColT[c] += v + al[c]; });
             const sub = v => v.reduce((a, b) => a + b, 0);
             const tailEmpty = '<td class="wk-tot"></td><td class="adm-only"></td><td class="adm-only"></td></tr>';
-            tsBlock += tsRow(esc(s.name), l.map((v, c) => cellTd(s.id, c, wkNum(v))), 'wk-b-name', sellers.length + i + 1) + `<td class="wk-tot">${af ? (sub(l) ? sub(l).toFixed(1) : '0.0') : (t ? t.toFixed(1) : '0.0')}</td><td class="wk-rate adm-only"></td><td class="wk-amt adm-only"></td></tr>`;
+            tsBlock += tsRow(esc(s.name) + endTag(s), l.map((v, c) => cellTd(s.id, c, wkNum(v))), 'wk-b-name', sellers.length + i + 1) + `<td class="wk-tot">${af ? (sub(l) ? sub(l).toFixed(1) : '0.0') : (t ? t.toFixed(1) : '0.0')}</td><td class="wk-rate adm-only"></td><td class="wk-amt adm-only"></td></tr>`;
             tsBlock += tsRow('Fat', l.map((v, c) => cellTd(s.id, c, v ? (tFat[i][c] / v).toFixed(1) : '', 'fat')), 'wk-b-fat') + tailEmpty;
             const lrTail = af ? tailEmpty : '<td class="wk-tot wk-lbl">Total TS</td><td class="wk-lbl adm-only">Rate / TS</td><td class="wk-lbl adm-only">Payment</td></tr>';
             tsBlock += tsRow('LR', l.map((v, c) => cellTd(s.id, c, v ? (tLr[i][c] / v).toFixed(1) : '', 'lr')), 'wk-b-lr') + lrTail;

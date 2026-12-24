@@ -1873,3 +1873,12 @@ body.dark .wk-legend .lg-dbl { background: #6b1c20; border-color: #ff6b72; box-s
 .mp-table tr.mp-cur td:has(> .mp-in.mp-chg), .mp-table tr.mp-cur td:has(> .mp-in.mp-dbl) { background: inherit; }
 body.dark .mp-table tr.mp-cur td { background: #1b3226 !important; }
 body.dark .mp-table tr.mp-cur td.mp-name, body.dark .mp-table tr.mp-cur td.s1 { background: #24452f !important; color: #7ee2a8; box-shadow: inset 4px 0 0 #3ecf86; }
+
+/* Weekly Sheet: row being edited */
+.wk-table tr.wk-cur td { background: #e6f6ed !important; transition: background .15s; }
+.wk-table tr.wk-cur td.wk-name, .wk-table tr.wk-cur td.wk-sno { background: #cfeedd !important; color: #075b38; box-shadow: inset 4px 0 0 #13a66a; font-weight: 800; }
+.wk-table tr.wk-cur td:has(> .wk-chg), .wk-table tr.wk-cur td:has(> .wk-dbl) { background: inherit !important; }
+body.dark .wk-table tr.wk-cur td { background: #1b3226 !important; }
+body.dark .wk-table tr.wk-cur td.wk-name, body.dark .wk-table tr.wk-cur td.wk-sno { background: #24452f !important; color: #7ee2a8; box-shadow: inset 4px 0 0 #3ecf86; }
+.ended-tag { font-weight: 600; font-size: 10px; color: #b45309; white-space: nowrap }
+body.dark .ended-tag { color: #fbbf24 }

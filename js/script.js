@@ -3335,18 +3335,47 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) sess
    Inside the APK it uses the native plugin (BiometricAuth) when present, in Chrome it uses the phone's WebAuthn lock. */
 const BIO_KEY = 'cheemaBio';
 const bioCfg = () => { try { return JSON.parse(localStorage.getItem(BIO_KEY)); } catch (e) { return null; } };
-const bioNative = () => { try { return (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.BiometricAuth) || null; } catch (e) { return null; } };
+let bioPlug = null;
+const isApk = () => { try { return !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()); } catch (e) { return false; } };
+const bioNative = () => {                            // the native fingerprint plugin of the APK (null in a browser)
+    if (bioPlug) return bioPlug;
+    const C = window.Capacitor; if (!C) return null;
+    // the plugin registers itself as "BiometricAuthNative" (older versions: "BiometricAuth")
+    for (const name of ['BiometricAuthNative', 'BiometricAuth']) {
+        try {
+            if (C.isPluginAvailable && !C.isPluginAvailable(name)) { if (C.Plugins && C.Plugins[name]) return (bioPlug = C.Plugins[name]); continue; }
+            const p = C.registerPlugin ? C.registerPlugin(name) : (C.Plugins && C.Plugins[name]);
+            if (p) return (bioPlug = p);
+        } catch (e) { }
+    }
+    return null;
+};
 const bioRand = n => crypto.getRandomValues(new Uint8Array(n));
 const bioB64 = b => btoa(String.fromCharCode(...new Uint8Array(b)));
 const bioUnb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
-async function bioSupported() {
+async function bioStatus() {                         // { ok, why }  why = the reason in plain words when it cannot be used
     const n = bioNative();
-    if (n) { try { return !!(await n.checkBiometry()).isAvailable; } catch (e) { return false; } }
-    try { return !!(window.isSecureContext && window.PublicKeyCredential && await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()); } catch (e) { return false; }
+    if (n) {
+        try {
+            const r = await n.checkBiometry();
+            if (r.isAvailable) return { ok: true };
+            const code = String(r.code || r.reason || '');
+            return { ok: false, why: /NotEnrolled|notEnrolled/.test(code) ? 'No fingerprint or face is saved on this phone. Add one in the phone Settings > Security, then try again.' : /lockout|Lockout/.test(code) ? 'The fingerprint sensor is locked for a while. Try again later.' : 'This phone has no usable fingerprint / face lock. Set one in the phone Settings > Security.' };
+        } catch (e) { return { ok: false, why: 'The fingerprint plugin did not answer. Build the APK again with BUILD_APK.bat and install the new APK.' }; }
+    }
+    if (isApk()) return { ok: false, why: 'This APK was built without the fingerprint plugin. Run BUILD_APK.bat again (it needs internet), build the APK and install it.' };
+    if (!window.isSecureContext) return { ok: false, why: 'Fingerprint works only on the https website or in the APK.' };
+    if (!window.PublicKeyCredential) return { ok: false, why: 'This browser cannot use the phone fingerprint. Use Chrome on the phone, or the APK.' };
+    try { if (await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()) return { ok: true }; } catch (e) { }
+    return { ok: false, why: 'No fingerprint or face lock is set on this device. Set one in the device Settings > Security.' };
 }
+const bioSupported = async () => (await bioStatus()).ok;
 async function bioAsk(cfg) {                         // resolves when the person is recognised, throws otherwise
     const n = bioNative();
-    if (n) return n.authenticate({ reason: 'Sign in to Cheema Milk', androidTitle: 'Cheema Milk', androidSubtitle: 'Touch the fingerprint sensor or look at the phone', allowDeviceCredential: false });
+    if (n) {
+        const opt = { reason: 'Sign in to Cheema Milk', cancelTitle: 'Cancel', allowDeviceCredential: false, iosFallbackTitle: '', androidTitle: 'Cheema Milk', androidSubtitle: 'Touch the fingerprint sensor or look at the phone', androidConfirmationRequired: false, androidBiometryStrength: 1 };
+        return n.authenticate ? n.authenticate(opt) : n.internalAuthenticate(opt);    // the native part of the plugin is called "internalAuthenticate"
+    }
     if (!cfg || !cfg.cred) throw new Error('not set up');
     const r = await navigator.credentials.get({ publicKey: { challenge: bioRand(32), rpId: location.hostname, allowCredentials: [{ type: 'public-key', id: bioUnb64(cfg.cred), transports: ['internal'] }], userVerification: 'required', timeout: 60000 } });
     if (!r) throw new Error('cancelled');
@@ -3380,19 +3409,22 @@ async function toggleBio() {
     const on = !!bioCfg();
     if (on) { try { localStorage.removeItem(BIO_KEY); } catch (e) { } toast('Fingerprint / face unlock is OFF'); return renderSettings(); }
     if (!session || !cloud.auth) return;
-    if (!(await bioSupported())) { toast('No fingerprint / face lock is available on this phone. Set one in the phone settings first.'); return renderSettings(); }
+    const st = await bioStatus();
+    if (!st.ok) { toast(st.why); return renderSettings(); }
     try {
         const r = await bioEnrol(session.user);
         localStorage.setItem(BIO_KEY, JSON.stringify({ user: session.user, role: session.role, mode: r.mode, cred: r.cred || '', at: Date.now() }));
         toast('Fingerprint / face unlock is ON for this phone ✔');
-    } catch (e) { toast('Not turned on (cancelled)'); }
+    } catch (e) {
+        const m = String((e && (e.message || e.code)) || e || '');
+        toast(/cancel|NotAllowed|userCancel|fallback|notAllowed/i.test(m) ? 'Not turned on (cancelled)' : 'Could not turn on: ' + m.slice(0, 120));
+    }
     renderSettings();
 }
 async function bioSettingsInfo() {
     const d = $('#bioDesc'), sw = $('#bioSwitch'); if (!d) return;
-    const ok = await bioSupported(), on = !!bioCfg();
-    d.textContent = on ? 'ON: sign in with your fingerprint or face on this phone.' : ok ? 'OFF: turn on to sign in with your fingerprint or face.' : 'Not available: this phone (or this browser) has no fingerprint / face lock ready.';
-    if (sw && !ok && !on) { sw.disabled = true; sw.classList.add('dis'); }
+    const st = await bioStatus(), on = !!bioCfg();
+    d.textContent = on ? 'ON: sign in with your fingerprint or face on this phone.' : st.ok ? 'OFF: turn on to sign in with your fingerprint or face.' : 'Not available: ' + st.why;
 }
 
 // Resume a valid session, otherwise show the login page

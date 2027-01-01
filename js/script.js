@@ -657,6 +657,8 @@ function renderSettings() {
     const perm = stRow('✏️', 'Edit old entries', 'ON: employees can correct their own entries of the last 3 days.<br>OFF (safer): today only.', stSwitch('pastSwitch', empPastAll(), 'togglePast()', 'Employees can edit old entries'))
         + `<p class="st-note">Employees can always add and edit their own entries for today, only for their own shift and customers.</p>`;
     const sec = stRow('🔑', 'Change Password', 'Update your login password', chev, 'changePwModal()')
+        + stRow('👆', 'Fingerprint / Face unlock', '<span id="bioDesc">Checking…</span>', stSwitch('bioSwitch', !!bioCfg(), 'toggleBio()', 'Fingerprint or face unlock'))
+        + stRow('⏱️', 'Automatic sign-out', 'You are signed out 24 hours after signing in.', '')
         + stRow('🚪', 'Logout', 'Sign out on this phone', chev, 'logout()');
     const syncBody = `<div class="st-stats"><div><small>Connection</small><b class="${s.kind === 'ok' ? 'st-good' : s.kind === 'err' ? 'st-bad' : ''}">${esc(s.kind === 'ok' ? 'Connected' : s.kind === 'busy' ? 'Syncing…' : s.kind === 'off' ? 'Offline' : 'Problem')}</b></div><div><small>Last Successful Sync</small><b>${esc(last)}</b></div><div><small>Pending Uploads</small><b>${n}</b></div><div class="${f ? 'st-badbox' : ''}"><small>Failed Syncs</small><b>${f}</b></div></div>
         <div class="st-btns"><button class="sy-btn" onclick="stSync(this)">🔄 Sync Now</button><button class="st-btn wide" onclick="syncModal()">📋 Sync details</button></div>`;
@@ -669,6 +671,7 @@ function renderSettings() {
         + stSec('sync', '🔄', 'Sync &amp; Database', 'Online connection and uploads', syncBody)
         + stSec('about', 'ℹ️', 'About Application', 'Application information', about)
         + (admin ? `<div class="st-danger"><div><b>⚠ Danger Zone</b><small>These actions cannot be undone. Please be careful.</small></div><button class="st-btn red" onclick="clearAll()">🗑️ Delete All Data</button></div>` : '');
+    bioSettingsInfo();
 }
 async function stClock(btn) { btn.disabled = true; btn.textContent = 'Checking…'; const ok = await cloud.clockSync(); renderSettings(); toast(ok ? 'Clock synced with the internet' : 'Could not reach the internet clock'); }
 async function stSync(btn) { btn.disabled = true; btn.textContent = 'Syncing…'; try { await cloud.syncNow(); } finally { renderSettings(); } }
@@ -3083,6 +3086,9 @@ function readSession() {
 function writeSession(s, remember) {
     try { localStorage.removeItem(SESSION_KEY); sessionStorage.removeItem(SESSION_KEY); (remember ? localStorage : sessionStorage).setItem(SESSION_KEY, JSON.stringify(s)); } catch (e) { }
 }
+const SESSION_MAX = 24 * 3600e3;                    // a sign-in lasts 24 hours, then the password (or fingerprint) is needed again
+const LASTUSER_KEY = 'cheemaLastUser';
+function sessionRemembered() { try { return !!localStorage.getItem(SESSION_KEY); } catch (e) { return false; } }
 function clearSession() { try { localStorage.removeItem(SESSION_KEY); sessionStorage.removeItem(SESSION_KEY); } catch (e) { } }
 
 // Icons for the login screen (clean line icons instead of emoji)
@@ -3096,32 +3102,59 @@ const LG_LOGO = '<svg viewBox="0 0 24 24" width="38" height="38" fill="none" str
     const el = document.createElement('div');
     el.id = 'loginScreen'; el.className = 'lg-screen'; el.hidden = true;
     el.innerHTML = `
-        <div class="lg-card">
-            <div class="lg-logo">${LG_LOGO}</div>
-            <h1>Cheema Milk Collection</h1>
-            <p class="lg-sub" id="lgSub">Dairy Management System</p>
+        <div class="lg-wrap">
+            <section class="lg-hero">
+                <div class="lg-brand">
+                    <div class="lg-logo">${LG_LOGO}</div>
+                    <h1>Cheema Milk Collection</h1>
+                    <p class="lg-tag">Dairy Management System</p>
+                    <ul class="lg-feats"><li><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 2h6M10 2v3.2c0 .5-.2 1-.6 1.4L8.4 7.7A4 4 0 0 0 7 10.7V20a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2v-9.3a4 4 0 0 0-1.4-3L14.6 6.6c-.4-.4-.6-.9-.6-1.4V2"/><path d="M7 13h10"/></svg>Milk Collection</li><li><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="2.6"/><path d="M6 9.5v.01M18 14.5v.01"/></svg>Sales &amp; Payments</li><li><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v20M4.2 6.5l15.6 11M19.8 6.5L4.2 17.5"/><path d="M9.5 3.5L12 5.5l2.5-2M9.5 20.5L12 18.5l2.5 2"/></svg>Chiller</li><li><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Reports</li></ul>
+                </div>
+                <svg class="lg-scene" viewBox="0 0 640 300" preserveAspectRatio="xMaxYMax slice" aria-hidden="true">
+<circle cx="470" cy="120" r="62" fill="#ffd56b" opacity=".22"/><circle cx="470" cy="120" r="44" fill="#ffd56b"/>
+<g fill="#fff" opacity=".55"><ellipse cx="270" cy="120" rx="34" ry="11"/><ellipse cx="292" cy="110" rx="20" ry="11"/><ellipse cx="590" cy="100" rx="26" ry="8"/></g>
+<path d="M0 262C90 228 190 236 300 252S520 262 640 230V300H0Z" fill="#3f9e6f"/><path d="M0 280C140 262 300 272 640 264V300H0Z" fill="#2c8458"/>
+<g transform="translate(548 176)"><rect x="0" y="22" width="78" height="62" fill="#c4452f"/><path d="M-6 26L39 -6 84 26Z" fill="#a83724"/><path d="M-8 26L39 -8 86 26" fill="none" stroke="#fff" stroke-width="5" stroke-linejoin="round"/><rect x="22" y="44" width="34" height="40" fill="#fff6ee"/><path d="M22 44l34 40M56 44L22 84" stroke="#c4452f" stroke-width="4"/></g>
+<g transform="translate(372 150)"><path d="M18 22h46l10 30v70c0 8-6 14-14 14H22c-8 0-14-6-14-14V52Z" fill="#dfe9ee"/><path d="M8 70h66M8 104h66" stroke="#b5c5cd" stroke-width="5"/><rect x="14" y="8" width="54" height="14" rx="5" fill="#cbd8de"/><path d="M26 8c0-14 30-14 30 0" fill="none" stroke="#b5c5cd" stroke-width="6"/></g>
+<g transform="translate(456 196)"><path d="M14 16h34l8 22v50c0 6-5 11-11 11H17c-6 0-11-5-11-11V38Z" fill="#e8f0f3"/><path d="M6 58h50M6 82h50" stroke="#b5c5cd" stroke-width="4"/><rect x="11" y="6" width="40" height="11" rx="4" fill="#cbd8de"/></g>
+<g transform="translate(150 178)"><ellipse cx="82" cy="108" rx="82" ry="8" fill="#000" opacity=".12"/>
+<rect x="34" y="70" width="10" height="38" rx="3" fill="#fff6ee"/><rect x="64" y="70" width="10" height="38" rx="3" fill="#fff6ee"/><rect x="104" y="70" width="10" height="38" rx="3" fill="#fff6ee"/><rect x="134" y="70" width="10" height="38" rx="3" fill="#fff6ee"/>
+<g fill="#3b2b2b"><rect x="34" y="102" width="10" height="6" rx="2"/><rect x="64" y="102" width="10" height="6" rx="2"/><rect x="104" y="102" width="10" height="6" rx="2"/><rect x="134" y="102" width="10" height="6" rx="2"/></g>
+<rect x="22" y="28" width="132" height="56" rx="28" fill="#fff6ee"/><ellipse cx="96" cy="44" rx="17" ry="12" fill="#3b2b2b"/><ellipse cx="132" cy="62" rx="12" ry="9" fill="#3b2b2b"/><ellipse cx="54" cy="66" rx="9" ry="7" fill="#3b2b2b"/>
+<path d="M154 46c12 0 18 10 18 24" fill="none" stroke="#fff6ee" stroke-width="5" stroke-linecap="round"/>
+<g transform="translate(-14 22)"><rect x="6" y="6" width="40" height="34" rx="14" fill="#fff6ee"/><path d="M12 10c-8-2-12-8-10-12 5 0 9 4 10 12ZM40 10c8-2 12-8 10-12-5 0-9 4-10 12Z" fill="#3b2b2b"/><ellipse cx="26" cy="34" rx="15" ry="9" fill="#f2a7ae"/><circle cx="20" cy="33" r="1.8" fill="#8b4a52"/><circle cx="32" cy="33" r="1.8" fill="#8b4a52"/><circle cx="17" cy="20" r="2.6" fill="#3b2b2b"/><circle cx="35" cy="20" r="2.6" fill="#3b2b2b"/><path d="M14 4L11-3M38 4l3-7" stroke="#e7c27a" stroke-width="3" stroke-linecap="round"/></g></g></svg>
+            </section>
+            <section class="lg-panel">
+                <div class="lg-card">
+                    <h2>Sign in</h2>
+                    <p class="lg-sub" id="lgSub">Dairy Management System</p>
+                    <div class="lg-notice" id="lgNotice" role="status" hidden></div>
 
-            <div class="lg-tabs" id="lgTabs" role="tablist">
-                <button type="button" class="active" data-lgmode="admin" role="tab">Admin</button>
-                <button type="button" data-lgmode="employee" role="tab">Employee</button>
-            </div>
+                    <div class="lg-tabs" id="lgTabs" role="tablist">
+                        <button type="button" class="active" data-lgmode="admin" role="tab">Admin</button>
+                        <button type="button" data-lgmode="employee" role="tab">Employee</button>
+                    </div>
 
-            <form id="lgForm" method="post" action="#" novalidate>
-                <div class="lg-field"><label for="lgUser">Username</label>
-                    <input id="lgUser" name="username" type="text" placeholder="Enter your username" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="username">
-                    <small class="lg-err" id="lgErrUser"></small></div>
-                <div class="lg-field"><label for="lgPass" id="lgPassLbl">Password</label>
-                    <div class="lg-pw"><input id="lgPass" name="password" type="password" placeholder="Enter your password" autocomplete="current-password">
-                    <button type="button" id="lgEye" aria-label="Show password">${LG_EYE.show}</button></div>
-                    <small class="lg-err" id="lgErrPass"></small></div>
-                <div class="lg-field" id="lgConfWrap" hidden><label for="lgConf">Confirm password</label>
-                    <input id="lgConf" type="password" placeholder="Re-enter password" autocomplete="new-password">
-                    <small class="lg-err" id="lgErrConf"></small></div>
-                <label class="lg-remember"><input type="checkbox" id="lgRemember" checked> Keep me signed in</label>
-                <div class="lg-formerr" id="lgErrForm" role="alert"></div>
-                <button class="lg-btn" id="lgBtn" type="submit">Sign In</button>
-            </form>
-            <p class="lg-foot" id="lgFoot"></p>
+                    <form id="lgForm" method="post" action="#" novalidate>
+                        <div class="lg-field"><label for="lgUser">User name</label>
+                            <input id="lgUser" name="username" type="text" placeholder="Enter your username" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="username">
+                            <small class="lg-err" id="lgErrUser"></small></div>
+                        <div class="lg-field"><label for="lgPass" id="lgPassLbl">Password</label>
+                            <div class="lg-pw"><input id="lgPass" name="password" type="password" placeholder="Enter your password" autocomplete="current-password">
+                            <button type="button" id="lgEye" aria-label="Show password">${LG_EYE.show}</button></div>
+                            <small class="lg-err" id="lgErrPass"></small></div>
+                        <div class="lg-field" id="lgConfWrap" hidden><label for="lgConf">Confirm password</label>
+                            <input id="lgConf" type="password" placeholder="Re-enter password" autocomplete="new-password">
+                            <small class="lg-err" id="lgErrConf"></small></div>
+                        <label class="lg-remember"><input type="checkbox" id="lgRemember" checked><span>Remember me<small>Stay signed in on this device for 24 hours</small></span></label>
+                        <div class="lg-formerr" id="lgErrForm" role="alert"></div>
+                        <button class="lg-btn" id="lgBtn" type="submit">Sign In</button>
+                    </form>
+                    <div class="lg-or" id="lgOr" hidden><span>or</span></div>
+                    <button type="button" class="lg-bio" id="lgBio" hidden><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 11v2.5c0 2-.5 3.7-1.4 5.2"/><path d="M8.3 12.5a3.7 3.7 0 0 1 7.4 0c0 2.6-.5 4.8-1.6 6.7"/><path d="M5.2 13a6.8 6.8 0 0 1 13.6 0c0 2.3-.3 4.3-.9 6"/><path d="M6.6 7.2A8.2 8.2 0 0 1 20 13c0 1-.1 2-.3 2.9"/><path d="M3.4 16A10 10 0 0 1 4 12"/></svg><span>Sign in with fingerprint / face</span></button>
+                    <p class="lg-foot" id="lgFoot"></p>
+                </div>
+            </section>
         </div>`;
     document.body.appendChild(el);
 
@@ -3133,10 +3166,13 @@ const LG_LOGO = '<svg viewBox="0 0 24 24" width="38" height="38" fill="none" str
     });
     ['lgUser', 'lgPass', 'lgConf'].forEach(id => $('#' + id).addEventListener('input', () => { lgClear(); }));
     $('#lgForm').addEventListener('submit', lgSubmit);
+    $('#lgBio').addEventListener('click', () => bioLogin(false));
 })();
 
 const lgSetup = () => false;
 
+const lastUser = () => { try { return JSON.parse(localStorage.getItem(LASTUSER_KEY)); } catch (e) { return null; } };
+function lgNotice(msg) { const n = $('#lgNotice'); if (!n) return; n.textContent = msg || ''; n.hidden = !msg; }
 function lgClear() { ['User', 'Pass', 'Conf'].forEach(n => { $('#lg' + n).classList.remove('invalid'); $('#lgErr' + n).textContent = ''; }); $('#lgErrForm').textContent = ''; }
 function lgErr(n, msg) { $('#lg' + n).classList.add('invalid'); $('#lgErr' + n).textContent = msg; }
 
@@ -3152,7 +3188,7 @@ function lgRender() {
         ? 'Admin username: admin'
         : 'Employee accounts are created by the Administrator. An internet connection is required for the first sign-in.';
     if (loginMode === 'admin') $('#lgUser').value = 'admin';
-    else if ($('#lgUser').value === 'admin') $('#lgUser').value = '';
+    else { if ($('#lgUser').value === 'admin') $('#lgUser').value = ''; const lu = lastUser(); if (!$('#lgUser').value && lu && lu.mode === 'employee') $('#lgUser').value = lu.user; }
     $('#lgUser').readOnly = setup;
     lgClear();
 }
@@ -3160,7 +3196,7 @@ function lgRender() {
 async function lgSubmit(ev) {
     ev.preventDefault();
     if (loginBusy) return;
-    lgClear();
+    lgClear(); lgNotice('');
     const wait = Math.ceil((loginLockUntil - Date.now()) / 1000);
     if (wait > 0) { $('#lgErrForm').textContent = `Too many failed attempts. Try again in ${wait} seconds.`; return; }
     const user = $('#lgUser').value.trim().toLowerCase(), pass = $('#lgPass').value, setup = loginMode === 'admin' && lgSetup();
@@ -3192,7 +3228,9 @@ async function lgSubmit(ev) {
         if (offline) { cloud.auth = a; cloud.start(); }
         else { const msg = await cloud.begin(a); if (msg) { $('#lgErrForm').textContent = msg; return; } }
         const who = cloud.whoami(a);
+        who.signedAt = Date.now();
         writeSession(who, $('#lgRemember').checked);
+        try { if ($('#lgRemember').checked) localStorage.setItem(LASTUSER_KEY, JSON.stringify({ user, mode: loginMode })); else localStorage.removeItem(LASTUSER_KEY); } catch (e) { }
         // lets Chrome on the phone offer to save / fill the username and password next time
         try { if (!offline && window.PasswordCredential && navigator.credentials) navigator.credentials.store(new PasswordCredential({ id: user, password: pass, name: who.name })); } catch (e) { }
         enterApp(who);
@@ -3220,8 +3258,8 @@ function showLogin() {
     session = null; closeAll(); closeModal();
     document.body.classList.add('locked'); document.body.classList.remove('is-employee');
     $('#loginScreen').hidden = false;
-    loginMode = 'admin'; $('#lgPass').value = ''; $('#lgConf').value = ''; $('#lgPass').type = 'password'; $('#lgConf').type = 'password'; $('#lgEye').innerHTML = LG_EYE.show; $('#lgEye').setAttribute('aria-label', 'Show password');
-    lgRender();
+    const lu = lastUser(); loginMode = lu && lu.mode === 'employee' ? 'employee' : 'admin'; $('#lgPass').value = ''; $('#lgConf').value = ''; $('#lgPass').type = 'password'; $('#lgConf').type = 'password'; $('#lgEye').innerHTML = LG_EYE.show; $('#lgEye').setAttribute('aria-label', 'Show password');
+    lgRender(); bioLoginButton();
     setTimeout(() => (lgSetup() ? $('#lgPass') : $('#lgPass')).focus(), 50);
 }
 
@@ -3282,13 +3320,93 @@ actions.changePassword = changePwModal;
     });
 })();
 
+// 24 hours after signing in the app signs out by itself (pending entries stay on the phone and upload at the next login)
+async function sessionCheck() {
+    if (!session || !session.signedAt || Date.now() - session.signedAt <= SESSION_MAX) return;
+    try { if (cloud.sync.outbox.length && navigator.onLine) await cloud.flush(); } catch (e) { }
+    clearSession(); showLogin(); lgNotice('Your 24-hour session has ended. Please sign in again.');
+}
+setInterval(sessionCheck, 60000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) sessionCheck(); });
+
+/* ---------- Fingerprint / face unlock (this device only) ----------
+   Turned on in Settings > Security. The phone's own fingerprint / face lock is asked; no password is stored.
+   It signs in again with the login this phone already remembers (same user as when it was turned on).
+   Inside the APK it uses the native plugin (BiometricAuth) when present, in Chrome it uses the phone's WebAuthn lock. */
+const BIO_KEY = 'cheemaBio';
+const bioCfg = () => { try { return JSON.parse(localStorage.getItem(BIO_KEY)); } catch (e) { return null; } };
+const bioNative = () => { try { return (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.BiometricAuth) || null; } catch (e) { return null; } };
+const bioRand = n => crypto.getRandomValues(new Uint8Array(n));
+const bioB64 = b => btoa(String.fromCharCode(...new Uint8Array(b)));
+const bioUnb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+async function bioSupported() {
+    const n = bioNative();
+    if (n) { try { return !!(await n.checkBiometry()).isAvailable; } catch (e) { return false; } }
+    try { return !!(window.isSecureContext && window.PublicKeyCredential && await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()); } catch (e) { return false; }
+}
+async function bioAsk(cfg) {                         // resolves when the person is recognised, throws otherwise
+    const n = bioNative();
+    if (n) return n.authenticate({ reason: 'Sign in to Cheema Milk', androidTitle: 'Cheema Milk', androidSubtitle: 'Touch the fingerprint sensor or look at the phone', allowDeviceCredential: false });
+    if (!cfg || !cfg.cred) throw new Error('not set up');
+    const r = await navigator.credentials.get({ publicKey: { challenge: bioRand(32), rpId: location.hostname, allowCredentials: [{ type: 'public-key', id: bioUnb64(cfg.cred), transports: ['internal'] }], userVerification: 'required', timeout: 60000 } });
+    if (!r) throw new Error('cancelled');
+}
+async function bioEnrol(user) {
+    const n = bioNative();
+    if (n) { await bioAsk(); return { mode: 'native' }; }
+    const c = await navigator.credentials.create({ publicKey: { challenge: bioRand(32), rp: { name: 'Cheema Milk', id: location.hostname }, user: { id: bioRand(16), name: user, displayName: user }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }], authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required' }, timeout: 60000 } });
+    if (!c) throw new Error('cancelled');
+    return { mode: 'web', cred: bioB64(c.rawId) };
+}
+function bioUsable() { const c = bioCfg(), a = cloud.auth; return !!(c && a && a.profile && a.profile.username === c.user && a.profile.status === 'active'); }
+async function bioLoginButton() {
+    const on = bioUsable() && await bioSupported();
+    $('#lgBio').hidden = !on; $('#lgOr').hidden = !on;
+}
+async function bioAuto() { if (bioUsable() && await bioSupported()) setTimeout(() => bioLogin(true), 500); }
+async function bioLogin(auto) {
+    if (loginBusy || !bioUsable()) return;
+    loginBusy = true; lgClear(); lgNotice('');
+    try {
+        try { await bioAsk(bioCfg()); } catch (e) { if (!auto) $('#lgErrForm').textContent = 'Fingerprint / face was not recognised. Use your password.'; return; }
+        const a = cloud.auth;
+        if (navigator.onLine) { const t = await cloud.token(); if (!t && cloud.expired) { $('#lgErrForm').textContent = 'This phone must sign in with the password once more.'; return; } }
+        const who = cloud.whoami(a); who.signedAt = Date.now();
+        writeSession(who, true);
+        enterApp(who); cloud.start();
+    } finally { loginBusy = false; }
+}
+async function toggleBio() {
+    const on = !!bioCfg();
+    if (on) { try { localStorage.removeItem(BIO_KEY); } catch (e) { } toast('Fingerprint / face unlock is OFF'); return renderSettings(); }
+    if (!session || !cloud.auth) return;
+    if (!(await bioSupported())) { toast('No fingerprint / face lock is available on this phone. Set one in the phone settings first.'); return renderSettings(); }
+    try {
+        const r = await bioEnrol(session.user);
+        localStorage.setItem(BIO_KEY, JSON.stringify({ user: session.user, role: session.role, mode: r.mode, cred: r.cred || '', at: Date.now() }));
+        toast('Fingerprint / face unlock is ON for this phone ✔');
+    } catch (e) { toast('Not turned on (cancelled)'); }
+    renderSettings();
+}
+async function bioSettingsInfo() {
+    const d = $('#bioDesc'), sw = $('#bioSwitch'); if (!d) return;
+    const ok = await bioSupported(), on = !!bioCfg();
+    d.textContent = on ? 'ON: sign in with your fingerprint or face on this phone.' : ok ? 'OFF: turn on to sign in with your fingerprint or face.' : 'Not available: this phone (or this browser) has no fingerprint / face lock ready.';
+    if (sw && !ok && !on) { sw.disabled = true; sw.classList.add('dis'); }
+}
+
 // Resume a valid session, otherwise show the login page
 (function boot() {
     const s = readSession(), a = cloud.auth;
     const valid = !!(s && a && a.profile && a.profile.username === s.user && a.profile.role === s.role && a.profile.status === 'active');
-    if (valid) { s.name = a.profile.name; s.empId = a.profile.id; enterApp(s); cloud.start(); }
-    else { clearSession(); showLogin(); }
+    if (valid && s.signedAt && Date.now() - s.signedAt > SESSION_MAX) { clearSession(); showLogin(); lgNotice('Your 24-hour session has ended. Please sign in again.'); bioAuto(); return; }
+    if (valid) {
+        if (!s.signedAt) { s.signedAt = Date.now(); writeSession(s, sessionRemembered()); }   // sessions from older versions start their 24 hours now
+        s.name = a.profile.name; s.empId = a.profile.id; enterApp(s); cloud.start();
+    }
+    else { clearSession(); showLogin(); bioAuto(); }
 })();
+
 
 
 /* ================= Daily Summary + Weekly Sheet ================= */

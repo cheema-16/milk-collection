@@ -1141,40 +1141,7 @@ body.dark .sys-link { background: #1f3a2e; color: #4fd08a; }
 
 /* ===== LOGIN PAGE ===== */
 body.locked > *:not(#loginScreen):not(#toast):not(.cd-wrap) { display: none !important; }
-.lg-screen { position: fixed; inset: 0; z-index: 1000; overflow-y: auto; display: flex; align-items: center; justify-content: center; padding: 20px 16px; background: linear-gradient(160deg, #064c32, #087b4b 55%, #13a66a); }
-.lg-screen[hidden] { display: none; }
-.lg-card { width: 100%; max-width: 400px; background: white; color: #183b32; border-radius: 24px; padding: 26px 22px 22px; box-shadow: 0 20px 50px #0004; text-align: center; }
-.lg-logo { width: 76px; height: 76px; margin: -62px auto 10px; border-radius: 50%; background: linear-gradient(135deg, #075b38, #13a66a); display: flex; align-items: center; justify-content: center; font-size: 38px; border: 5px solid white; box-shadow: 0 6px 16px #075b3840; }
-.lg-card h1 { font-size: 22px; color: #087b4b; margin: 0; }
-.lg-sub { color: #71857c; font-size: 13px; margin: 4px 0 16px; }
-.lg-tabs { display: flex; gap: 6px; background: #e4f5eb; padding: 4px; border-radius: 14px; margin-bottom: 14px; }
-.lg-tabs button { flex: 1; border: 0; background: transparent; padding: 10px 6px; border-radius: 11px; font-weight: bold; font-size: 14px; color: #087b4b; cursor: pointer; font-family: inherit; }
-.lg-tabs button.active { background: #087b4b; color: white; box-shadow: 0 3px 8px #087b4b40; }
-.lg-field { text-align: left; margin-bottom: 12px; }
-.lg-field[hidden] { display: none; }
-.lg-field label { display: block; font-size: 13px; font-weight: bold; margin-bottom: 6px; }
-.lg-field input { width: 100%; padding: 13px 14px; font-size: 15px; border: 1.5px solid #cfe8da; border-radius: 12px; background: white; color: #183b32; outline: none; font-family: inherit; box-sizing: border-box; }
-.lg-field input:focus { border-color: #13a66a; box-shadow: 0 0 0 3px #13a66a30; }
-.lg-field input.invalid { border-color: #e5484d; }
-.lg-field input[readonly] { background: #f4faf6; color: #71857c; }
-.lg-pw { position: relative; }
-.lg-pw input { padding-right: 48px; }
 .lg-pw button { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); border: 0; background: transparent; font-size: 20px; padding: 8px 10px; cursor: pointer; }
-.lg-err { display: block; color: #e5484d; font-size: 12px; min-height: 0; margin-top: 4px; }
-.lg-remember { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #71857c; margin: 2px 0 12px; text-align: left; }
-.lg-remember input { width: 18px; height: 18px; accent-color: #087b4b; }
-.lg-formerr { color: #e5484d; font-size: 13px; font-weight: bold; margin-bottom: 10px; min-height: 0; }
-.lg-btn { width: 100%; border: 0; padding: 14px; border-radius: 14px; font-size: 16px; font-weight: bold; color: white; background: linear-gradient(120deg, #075b38, #13a66a); cursor: pointer; font-family: inherit; }
-.lg-btn:disabled { opacity: .6; }
-.lg-foot { font-size: 12px; color: #71857c; margin: 14px 0 0; }
-body.dark .lg-card { background: #16261f; color: #e4f1ea; }
-body.dark .lg-tabs { background: #1f3a2e; }
-body.dark .lg-tabs button { color: #4fd08a; }
-body.dark .lg-tabs button.active { background: #13a66a; color: white; }
-body.dark .lg-field input { background: #0f1c16; color: #e4f1ea; border-color: #2b4a3c; }
-body.dark .lg-field input[readonly] { background: #122019; }
-body.dark .lg-logo { border-color: #16261f; }
-body.dark .lg-card h1 { color: #4fd08a; }
 
 /* ===== ROLES / EMPLOYEE ===== */
 body.is-employee .adm-only { display: none !important; }
@@ -1898,3 +1865,72 @@ body.dark .ended-tag { color: #fbbf24 }
 body.dark .oa-card { background: #16261f; color: #d9efe2 }
 body.dark .oa-card small { color: #9db5aa }
 body.dark .oa-card em { color: #3ecf86 }
+
+/* ===== LOGIN PAGE (split layout) ===== */
+.lg-screen { position: fixed; inset: 0; z-index: 1000; overflow-y: auto; background: #fff }
+.lg-screen[hidden] { display: none }
+.lg-wrap { min-height: 100%; display: grid; grid-template-columns: 1.05fr 1fr }
+.lg-hero { position: relative; overflow: hidden; color: #fff; background: linear-gradient(150deg, #053f2a 0%, #0a7a4d 55%, #58b99b 100%); display: flex }
+.lg-brand { position: relative; z-index: 2; padding: clamp(28px, 6vw, 76px) clamp(24px, 6vw, 76px) 0 }
+.lg-logo { width: 84px; height: 84px; border-radius: 24px; background: linear-gradient(135deg, #f7c53a, #f0a81c); display: flex; align-items: center; justify-content: center; box-shadow: 0 10px 24px rgba(0,0,0,.25) }
+.lg-logo svg { width: 46px; height: 46px; stroke: #fff }
+.lg-brand h1 { margin: 22px 0 6px; font-size: clamp(30px, 4.2vw, 52px); line-height: 1.08; font-weight: 800; letter-spacing: -.5px }
+.lg-tag { margin: 0; font-size: clamp(15px, 1.6vw, 20px); color: #d3f3e3 }
+.lg-feats { list-style: none; margin: 26px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 10px 22px }
+.lg-feats li { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 15px }
+.lg-feats svg { color: #f7c53a }
+.lg-scene { position: absolute; left: 0; right: 0; bottom: 0; width: 100%; height: 48%; z-index: 1; pointer-events: none }
+.lg-panel { display: flex; align-items: center; justify-content: center; padding: 28px 22px; background: #fff }
+.lg-card { width: 100%; max-width: 420px; color: #183b32 }
+.lg-card h2 { margin: 0 0 4px; font-size: 32px; font-weight: 800; color: #0f2d22 }
+.lg-sub { margin: 0 0 18px; color: #62786d; font-size: 15px }
+.lg-notice { margin: 0 0 14px; padding: 11px 14px; border-radius: 12px; background: #fff6df; color: #8a5a00; border: 1px solid #f2dca0; font-size: 13.5px; font-weight: 600 }
+.lg-notice[hidden] { display: none }
+.lg-tabs { display: flex; gap: 6px; background: #e8f3ed; padding: 4px; border-radius: 14px; margin-bottom: 16px }
+.lg-tabs button { flex: 1; border: 0; background: transparent; padding: 10px 6px; border-radius: 11px; font-weight: 700; font-size: 14px; color: #1a7a52; cursor: pointer }
+.lg-tabs button.active { background: #0d7a4d; color: #fff; box-shadow: 0 3px 8px #0d7a4d40 }
+.lg-field { margin-bottom: 14px }
+.lg-field[hidden] { display: none }
+.lg-field label { display: block; font-size: 14px; font-weight: 700; margin-bottom: 7px; color: #0f2d22 }
+.lg-field input { width: 100%; box-sizing: border-box; padding: 15px 16px; font-size: 16px; color: #0f2d22; background: #edf3fb; border: 1.5px solid #dbe6f2; border-radius: 12px; outline: 0; font-family: inherit }
+.lg-field input:focus { border-color: #13a66a; background: #fff; box-shadow: 0 0 0 3px #13a66a30 }
+.lg-field input.invalid { border-color: #e5484d }
+.lg-field input[readonly] { color: #71857c }
+.lg-pw { position: relative }
+.lg-pw input { padding-right: 52px }
+.lg-err { display: block; color: #e5484d; font-size: 12.5px; margin-top: 5px }
+.lg-err:empty { display: none }
+.lg-remember { display: flex; align-items: flex-start; gap: 10px; margin: 4px 0 16px; cursor: pointer }
+.lg-remember input { width: 20px; height: 20px; margin-top: 1px; accent-color: #0d7a4d; flex: none }
+.lg-remember span { font-size: 14.5px; font-weight: 700; color: #0f2d22; line-height: 1.25 }
+.lg-remember small { display: block; font-weight: 500; font-size: 12.5px; color: #62786d; margin-top: 2px }
+.lg-formerr { color: #e5484d; font-size: 13.5px; font-weight: 700; margin-bottom: 10px }
+.lg-formerr:empty { display: none }
+.lg-btn { width: 100%; border: 0; padding: 16px; border-radius: 13px; font-size: 17px; font-weight: 800; color: #fff; background: linear-gradient(#1a8a5a, #0d7a4d); cursor: pointer; box-shadow: 0 6px 16px #0d7a4d40; font-family: inherit }
+.lg-btn:active { transform: translateY(1px) }
+.lg-btn:disabled { opacity: .6 }
+.lg-or { display: flex; align-items: center; gap: 12px; margin: 16px 0 12px; color: #86998f; font-size: 13px }
+.lg-or::before, .lg-or::after { content: ''; flex: 1; height: 1px; background: #dce8e1 }
+.lg-or[hidden], .lg-bio[hidden] { display: none }
+.lg-bio { width: 100%; display: flex; align-items: center; justify-content: center; gap: 10px; padding: 14px; border-radius: 13px; border: 1.8px solid #0d7a4d; background: #fff; color: #0d7a4d; font-size: 15.5px; font-weight: 800; cursor: pointer; font-family: inherit }
+.lg-bio:active { background: #e8f3ed }
+.lg-foot { font-size: 12.5px; color: #71857c; margin: 16px 0 0 }
+@media (max-width: 820px) {
+  .lg-wrap { grid-template-columns: 1fr; grid-template-rows: auto 1fr }
+  .lg-hero { min-height: 300px }
+  .lg-brand { padding: 24px 22px 0 }
+  .lg-logo { width: 58px; height: 58px; border-radius: 17px } .lg-logo svg { width: 32px; height: 32px }
+  .lg-brand h1 { font-size: 26px; margin: 14px 0 4px } .lg-tag { font-size: 14px }
+  .lg-feats { display: none }
+  .lg-scene { height: 150px; width: 100%; opacity: .95 }
+  .lg-panel { margin-top: -22px; position: relative; z-index: 3; border-radius: 26px 26px 0 0; padding: 26px 20px 34px; align-items: flex-start }
+  .lg-card h2 { font-size: 26px }
+}
+body.dark .lg-screen, body.dark .lg-panel { background: #0f1c16 }
+body.dark .lg-card { color: #e4f1ea } body.dark .lg-card h2, body.dark .lg-field label, body.dark .lg-remember span { color: #e4f1ea }
+body.dark .lg-sub, body.dark .lg-remember small, body.dark .lg-foot { color: #9db5aa }
+body.dark .lg-tabs { background: #1f3a2e } body.dark .lg-tabs button { color: #4fd08a } body.dark .lg-tabs button.active { background: #13a66a; color: #fff }
+body.dark .lg-field input { background: #16261f; color: #e4f1ea; border-color: #2b4a3c } body.dark .lg-field input:focus { background: #0f1c16 }
+body.dark .lg-bio { background: transparent; color: #4fd08a; border-color: #2f8f64 }
+body.dark .lg-or::before, body.dark .lg-or::after { background: #24382e }
+.sys-switch.dis { opacity: .45; pointer-events: none }

@@ -1882,3 +1882,19 @@ body.dark .wk-table tr.wk-cur td { background: #1b3226 !important; }
 body.dark .wk-table tr.wk-cur td.wk-name, body.dark .wk-table tr.wk-cur td.wk-sno { background: #24452f !important; color: #7ee2a8; box-shadow: inset 4px 0 0 #3ecf86; }
 .ended-tag { font-weight: 600; font-size: 10px; color: #b45309; white-space: nowrap }
 body.dark .ended-tag { color: #fbbf24 }
+
+/* Other apps (Dashboard header) */
+.oa { display: flex; align-items: center; gap: 8px; margin-left: auto; flex: none }
+.oa + .sync-dot { margin-left: 0 }
+.oa-card { display: flex; align-items: center; gap: 9px; padding: 5px 10px 5px 5px; background: #fff; border-radius: 14px; text-decoration: none; color: #0f3d2a; box-shadow: 0 2px 6px rgba(0,0,0,.18); transition: transform .12s, box-shadow .12s; min-width: 0 }
+.oa-card:hover, .oa-card:focus-visible { transform: translateY(-1px); box-shadow: 0 5px 12px rgba(0,0,0,.25); outline: 0 }
+.oa-card i { width: 36px; height: 36px; flex: none; display: grid; place-items: center; border-radius: 11px }
+.oa-card span { display: flex; flex-direction: column; line-height: 1.2; min-width: 0 }
+.oa-card b { font-size: 13.5px; white-space: nowrap }
+.oa-card small { font-size: 11px; color: #5f7a6c; white-space: nowrap }
+.oa-card em { font-style: normal; font-weight: 800; color: #13a66a; font-size: 15px; flex: none }
+@media (max-width: 900px) { .oa-card span, .oa-card em { display: none } .oa-card { padding: 4px } .oa-card i { width: 34px; height: 34px } .oa { gap: 6px } }
+@media (max-width: 480px) { .header .oa-card i { width: 30px; height: 30px } .header .oa-card i svg { width: 18px; height: 18px } .header .oa-card { padding: 3px; border-radius: 12px } .header { gap: 6px } .header small { display: none } }
+body.dark .oa-card { background: #16261f; color: #d9efe2 }
+body.dark .oa-card small { color: #9db5aa }
+body.dark .oa-card em { color: #3ecf86 }

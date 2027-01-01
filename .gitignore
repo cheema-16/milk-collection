@@ -1,0 +1,13 @@
+# Only the website goes to GitHub. APK-building files stay on this PC.
+node_modules/
+dist/
+android/
+package.json
+package-lock.json
+capacitor.config.json
+build-web.js
+BUILD_APK.bat
+README.txt
+*.zip
+*.bak
+.vscode/

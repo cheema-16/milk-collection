@@ -1,3 +1,20 @@
+// ---- Other apps (shown in the Dashboard header). Change links / names / logos here only. ----
+// adminOnly: true = hidden for employees. This app (Milk App, https://milk-collection.ahmad-cheemy.workers.dev) is not listed.
+// logo = small SVG drawn in the app's own colour; bg = soft square behind it.
+const OTHER_APPS = [
+    { name: 'Cheema Stock', note: 'Wanda stock & sales', bg: '#e3edfd', adminOnly: false, url: 'https://cheema-stock.ahmad-cheemy.workers.dev',
+      logo: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#1d5fd1" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 7h12l1.5 13h-15z"/><path d="M9 7c0-2.5 1-4 3-4s3 1.5 3 4"/><path d="M9 13h6"/></svg>' },
+    { name: 'Cheema Khata', note: 'Weekly accounts', bg: '#fdeed6', adminOnly: true, url: 'https://cheema-khata.ahmad-cheemy.workers.dev',
+      logo: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#b45f06" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="3.5" width="14" height="17" rx="2"/><path d="M8.5 12.5l2.3 2.3 4.2-4.6"/><path d="M8.5 7.5h7"/></svg>' }
+];
+function renderOtherApps() {
+    const box = document.getElementById('otherApps'); if (!box) return;
+    box.innerHTML = OTHER_APPS.map(a =>
+        `<a class="oa-card${a.adminOnly ? ' adm-only' : ''}" href="${a.url}" target="_blank" rel="noopener" title="${a.name} — opens in a new tab" aria-label="${a.name}, ${a.note} (opens outside)"><i style="background:${a.bg}">${a.logo}</i><span><b>${a.name}</b><small>${a.note}</small></span><em aria-hidden="true">↗</em></a>`).join('');
+}
+document.addEventListener('DOMContentLoaded', renderOtherApps);
+if (document.readyState !== 'loading') renderOtherApps();
+
 /* ---------- Helpers ---------- */
 const $ = s => document.querySelector(s);
 const KEY = 'cheemaMilkDB';
@@ -1942,7 +1959,8 @@ function chLookup(c, raw) {
     return { litres: v, warn: !!chIssues(c).bad[r] };
 }
 
-const chPhoto = c => c.photo || ((typeof CHILLER_DEFAULTS !== 'undefined' && (CHILLER_DEFAULTS.find(d => d.id === c.id) || {}).photo) || '');
+const chPhotoUrl = p => (p && !/^(data:|https?:|\/|images\/)/.test(p)) ? 'images/' + p : p;   // older chillers saved only the file name
+const chPhoto = c => chPhotoUrl(c.photo || ((typeof CHILLER_DEFAULTS !== 'undefined' && (CHILLER_DEFAULTS.find(d => d.id === c.id) || {}).photo) || ''));
 let chCur = null, chTimer = 0;
 function chRenderCards() {
     $('#chCards').innerHTML = chillers.map(c => {

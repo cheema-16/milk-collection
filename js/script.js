@@ -24,11 +24,11 @@ let session = null;
 
 // Security: ids/references are placed inside HTML attributes and onclick handlers. Drop any record whose id
 // or reference has odd characters (quotes, brackets, spaces). Used for saved data and for restored backups.
-const SAFE_ID = /^[A-Za-z0-9_.:@-]{1,80}$/;
+const SAFE_ID = /^[^<>"'`&\\\x00-\x1f]{1,120}$/;
 function cleanDb(d) {
     const ok = r => r && typeof r === 'object' && ['id', 'personId', 'by', 'emp', 'settleKey', 'batch'].every(k => r[k] === undefined || r[k] === null || r[k] === '' || (typeof r[k] === 'string' && SAFE_ID.test(r[k])));
     ['sellers', 'buyers', 'entries', 'rates', 'advances', 'deliveries'].forEach(k => { if (Array.isArray(d[k])) d[k] = d[k].filter(ok); });
-    if (Array.isArray(d.employees)) d.employees = d.employees.filter(e => e && SAFE_ID.test(String(e.id || '')) && /^[A-Za-z0-9_.-]{1,40}$/.test(String(e.username || '')));
+    if (Array.isArray(d.employees)) d.employees = d.employees.filter(e => e && SAFE_ID.test(String(e.id || '')) && SAFE_ID.test(String(e.username || '')));
     if (d.settled && typeof d.settled === 'object') Object.keys(d.settled).forEach(k => { if (!SAFE_ID.test(k)) delete d.settled[k]; });
     return d;
 }

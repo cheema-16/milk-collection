@@ -1,5 +1,5 @@
 /* ---------- Internet clock: the app trusts the online time, not the phone's clock ---------- */
-const APP_VERSION = 'v81', APP_DATE = '2 Jan 2027';
+const APP_VERSION = 'v82', APP_DATE = '2 Jan 2027';
 const CLK = (() => {
     const D = Date, KEY = 'cheemaClock';
     let st = {}; try { st = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { }
@@ -448,7 +448,8 @@ cloud.pull = async function () {
             else throw r;
         }
         let changed = false;
-        db.employees = profiles.filter(p => /^[A-Za-z0-9_.-]{1,40}$/.test(String(p.username || '')) && /^[A-Za-z0-9-]{1,64}$/.test(String(p.id))).map(p => ({
+        const SAFE = /^[^<>"'`&\\\x00-\x1f]{1,120}$/, REFS = ['id', 'personId', 'by', 'emp', 'settleKey', 'batch'];
+        db.employees = profiles.filter(p => SAFE.test(String(p.username || '')) && SAFE.test(String(p.id))).map(p => ({
             id: p.id, empId: p.emp_code, name: p.name, phone: p.phone || '', username: p.username, shift: p.shift, counter: !!p.counter, editPast: !!p.edit_past,
             customers: ec.filter(x => x.employee_id === p.id).map(x => x.seller_id), joined: p.joined || '', status: p.status, createdAt: p.created_at, updatedAt: p.updated_at
         }));
@@ -460,7 +461,6 @@ cloud.pull = async function () {
         const accMap = new Map(accRows.map(a => [a.seller_id, a]));
         // Security: ids and references coming from the online database are untrusted. A record whose id/reference
         // contains quotes, brackets or spaces is ignored, so it can never end up inside an HTML attribute or onclick.
-        const SAFE = /^[A-Za-z0-9_.:@-]{1,80}$/, REFS = ['id', 'personId', 'by', 'emp', 'settleKey', 'batch'];
         const okRec = rec => REFS.every(k => rec[k] === undefined || rec[k] === null || rec[k] === '' || (typeof rec[k] === 'string' && SAFE.test(rec[k])));
         const mergeList = (c, allRows, toApp) => {
             const rows = allRows.filter(r => { try { return SAFE.test(String(r[pkOf(c)])) && okRec(toApp(r)); } catch (e) { return false; } });

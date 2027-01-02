@@ -674,13 +674,15 @@ function renderSettings() {
         + stRow('🚪', 'Logout', 'Sign out on this phone', chev, 'logout()');
     const syncBody = `<div class="st-stats"><div><small>Connection</small><b class="${s.kind === 'ok' ? 'st-good' : s.kind === 'err' ? 'st-bad' : ''}">${esc(s.kind === 'ok' ? 'Connected' : s.kind === 'busy' ? 'Syncing…' : s.kind === 'off' ? 'Offline' : 'Problem')}</b></div><div><small>Last Successful Sync</small><b>${esc(last)}</b></div><div><small>Pending Uploads</small><b>${n}</b></div><div class="${f ? 'st-badbox' : ''}"><small>Failed Syncs</small><b>${f}</b></div></div>
         <div class="st-btns"><button class="sy-btn" onclick="stSync(this)">🔄 Sync Now</button><button class="st-btn wide" onclick="syncModal()">📋 Sync details</button></div>`;
+    const abLast = (() => { try { const l = JSON.parse(localStorage.getItem(AB_KEY)); return l && l.date ? `Last backup: ${esc(l.date)}` : 'No backup made yet'; } catch (e) { return ''; } })();
+    const abRow = admin && !isNative() ? stRow('💾', 'Daily backup on this computer', `ON: once a day, when you open the site here, a backup file is saved to Downloads. Works only in this browser.<br><span class="st-note" style="margin:0">${abLast}</span>`, stSwitch('abSwitch', abOn(), 'toggleAutoBackup()', 'Daily backup on this computer')) : '';
     const about = `<div class="st-about"><div><small>App Name</small><b>Cheema Milk Collection</b></div><div><small>Version</small><b>${APP_VERSION}</b></div><div><small>Last Update</small><b>${APP_DATE}</b></div><div><small>Logged in as</small><b>${esc(admin ? 'Admin' : (session && session.name) || cloud.username() || '—')}</b></div></div>
         ${admin ? `<p class="st-note">Entries: ${db.entries.length} · Customers: ${db.sellers.length} · Sellers: ${db.buyers.length}</p>` : ''}`;
     el.innerHTML = `<div class="sm-top"><button type="button" class="sm-back" onclick="showDashboard()">← Back</button><div><h2>⚙️ Settings</h2><p class="st-sub">Manage your milk collection app</p></div></div>`
         + stSec('general', '⚙️', 'General Settings', 'Theme, date and time', general)
         + (admin ? stSec('perm', '👥', 'Employee Permissions', 'Manage what employees can do', perm) : '')
         + stSec('sec', '🛡️', 'Security', 'Keep your application secure', sec)
-        + stSec('sync', '🔄', 'Sync &amp; Database', 'Online connection and uploads', syncBody)
+        + stSec('sync', '🔄', 'Sync &amp; Database', 'Online connection and uploads', syncBody + abRow)
         + stSec('about', 'ℹ️', 'About Application', 'Application information', about)
         + (admin ? `<div class="st-danger"><div><b>⚠ Danger Zone</b><small>These actions cannot be undone. Please be careful.</small></div><button class="st-btn red" onclick="clearAll()">🗑️ Delete All Data</button></div>` : '');
     bioSettingsInfo();
@@ -3341,6 +3343,37 @@ async function sessionCheck() {
     clearSession(); showLogin(); lgNotice('Your 24-hour session has ended. Please sign in again.');
 }
 setInterval(sessionCheck, 60000);
+
+/* ---------- Automatic daily backup (website on a computer, Admin only) ----------
+   When the Admin opens the site and it is online and fully synced, and today's backup was not made yet,
+   a backup file is saved to the Downloads folder. It never runs in the APK (the phone asks where to save). */
+const AB_KEY = 'cheemaAutoBackup', AB_START = Date.now();
+const abOn = () => { try { return localStorage.getItem('cheemaAutoBackupOn') === '1'; } catch (e) { return false; } };
+function toggleAutoBackup() {
+    try { if (abOn()) localStorage.removeItem('cheemaAutoBackupOn'); else localStorage.setItem('cheemaAutoBackupOn', '1'); } catch (e) { }
+    toast(abOn() ? 'Daily backup is ON for this computer' : 'Daily backup is OFF for this computer');
+    renderSettings(); if (abOn()) setTimeout(autoBackupCheck, 2000);
+}
+async function autoBackupCheck() {
+    try {
+        if (!abOn() || !session || session.role !== 'admin' || isNative() || !navigator.onLine || document.hidden) return;
+        if (!cloud.auth || cloud.pulling || cloud.error || cloud.sync.outbox.length || !(cloud.sync.lastOk > AB_START)) return;
+        const today = todayStr(), last = (() => { try { return JSON.parse(localStorage.getItem(AB_KEY)); } catch (e) { return null; } })();
+        if (last && last.date === today) return;
+        const sellers = (db.sellers || []).length, entries = (db.entries || []).length;
+        if (!sellers || !entries) return;
+        // Never make a backup from a copy that looks damaged (much smaller than the last good one)
+        if (last && (sellers < last.sellers * 0.8 || entries < last.entries * 0.8)) {
+            if (last.warned !== today) { localStorage.setItem(AB_KEY, JSON.stringify(Object.assign({}, last, { warned: today }))); toast('Auto backup skipped: data looks smaller than yesterday. Please check before anything else.'); }
+            return;
+        }
+        await download(`cheema-milk-auto-backup-${today}.json`, JSON.stringify(db), 'application/json');
+        localStorage.setItem(AB_KEY, JSON.stringify({ date: today, sellers, entries }));
+        toast('Daily backup saved to Downloads');
+    } catch (e) { }
+}
+setInterval(autoBackupCheck, 60000);
+setTimeout(autoBackupCheck, 20000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) sessionCheck(); });
 
 /* ---------- Fingerprint / face unlock (this device only) ----------

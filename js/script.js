@@ -22,8 +22,18 @@ let db = load();
 let view = { mode: 'today', offset: 0 };
 let session = null;
 
+// Security: ids/references are placed inside HTML attributes and onclick handlers. Drop any record whose id
+// or reference has odd characters (quotes, brackets, spaces). Used for saved data and for restored backups.
+const SAFE_ID = /^[A-Za-z0-9_.:@-]{1,80}$/;
+function cleanDb(d) {
+    const ok = r => r && typeof r === 'object' && ['id', 'personId', 'by', 'emp', 'settleKey', 'batch'].every(k => r[k] === undefined || r[k] === null || r[k] === '' || (typeof r[k] === 'string' && SAFE_ID.test(r[k])));
+    ['sellers', 'buyers', 'entries', 'rates', 'advances', 'deliveries'].forEach(k => { if (Array.isArray(d[k])) d[k] = d[k].filter(ok); });
+    if (Array.isArray(d.employees)) d.employees = d.employees.filter(e => e && SAFE_ID.test(String(e.id || '')) && /^[A-Za-z0-9_.-]{1,40}$/.test(String(e.username || '')));
+    if (d.settled && typeof d.settled === 'object') Object.keys(d.settled).forEach(k => { if (!SAFE_ID.test(k)) delete d.settled[k]; });
+    return d;
+}
 function load() {
-    try { const d = JSON.parse(localStorage.getItem(KEY)); if (d && d.entries) return d; } catch (e) { }
+    try { const d = JSON.parse(localStorage.getItem(KEY)); if (d && d.entries) return cleanDb(d); } catch (e) { }
     return { sellers: [], buyers: [], entries: [], settings: { tsRate: 13 }, dark: false };
 }
 function save() { localStorage.setItem(KEY, JSON.stringify(db)); if (typeof cloud !== "undefined" && cloud.queueDiff) cloud.queueDiff(); }
@@ -607,21 +617,23 @@ async function download(name, data, type) {
 
 /* ---------- Backup ---------- */
 function backupModal() {
+    if (isEmp()) return toast('This option is available to the Admin only');
     openModal('💾 Backup', `
         <button class="btn" onclick="exportBackup()">⬇️ Backup (save / share file)</button>
         <label style="margin-top:18px">Backup Restore</label>
         <input type="file" id="restoreFile" accept=".json" onchange="restoreBackup(this)">
         <p class="note">Restoring replaces all current data.</p>`);
 }
-function exportBackup() { download(`cheema-milk-backup-${todayStr()}.json`, JSON.stringify(db), 'application/json'); toast('Backup ready'); }
+function exportBackup() { if (isEmp()) return; download(`cheema-milk-backup-${todayStr()}.json`, JSON.stringify(db), 'application/json'); toast('Backup ready'); }
 function restoreBackup(inp) {
+    if (isEmp()) return;
     const f = inp.files[0]; if (!f) return;
     const rd = new FileReader();
     rd.onload = () => {
         try {
             const d = JSON.parse(rd.result);
             if (!d.entries || !d.sellers) throw 0;
-            if (confirm('Replace the current data? This also changes the online data.')) { db = d; save(); render(); closeModal(); toast('Restored ✔'); }
+            if (confirm('Replace the current data? This also changes the online data.')) { db = cleanDb(d); save(); render(); closeModal(); toast('Restored ✔'); }
         } catch (e) { toast('Invalid backup file'); }
     };
     rd.readAsText(f);
@@ -698,6 +710,7 @@ function toggleDark() {
     const b = $('#darkSwitch'); if (b) b.setAttribute('aria-checked', !!db.dark);
 }
 async function clearAll() {
+    if (isEmp()) return toast('This option is available to the Admin only');
     const go = await cloud.ask({ title: 'Delete all data?', text: 'This deletes all customers, sellers and entries from this phone AND the online database. Login accounts are kept. This cannot be undone.', ok: 'Continue', cancel: 'Cancel' });
     if (!go) return;
     const pw = await cloud.ask({ title: 'Confirm with your password', text: 'Enter your admin password to delete all data.', ok: 'Delete everything', cancel: 'Cancel', input: true, placeholder: 'Admin password', minLen: 1 });
@@ -3322,6 +3335,7 @@ actions.changePassword = changePwModal;
 
 // 24 hours after signing in the app signs out by itself (pending entries stay on the phone and upload at the next login)
 async function sessionCheck() {
+    if (session && cloud.revoked) { cloud.revoked = false; clearSession(); showLogin(); lgNotice('This account has been switched off. Please contact the Admin.'); return; }
     if (!session || !session.signedAt || Date.now() - session.signedAt <= SESSION_MAX) return;
     try { if (cloud.sync.outbox.length && navigator.onLine) await cloud.flush(); } catch (e) { }
     clearSession(); showLogin(); lgNotice('Your 24-hour session has ended. Please sign in again.');
@@ -3571,7 +3585,7 @@ function wkRender() {
         const d = cellDate(c), sh = shOv || cellShift(c), ok = (kind[0] === 's' || kind[0] === 'd') ? !isEmp() : canEditCell(pid, d, sh);
         if (kind === 'lit' && content === '' && zeroCells.has(`${pid}|${c}|${sh === 'afternoon' ? 'a' : 'n'}`)) content = '0';
         const ch = kind === 'lit' ? adminChange(pid, d, sh) : null, dbl = ch || kind !== 'lit' ? null : dblCell(pid, d, sh), mc = ch || dbl ? null : (kind === 'lit' ? multiCell(pid, d, sh) : null);
-        return `<td class="${wkCls(c)}${ok ? ' wk-cell' : ''}${ch ? ' wk-chg' : dbl ? ' wk-dbl' : mc ? ' wk-multi' : ''}"${ch || dbl || mc ? ` title="${esc(ch || dbl || mc)}"` : ''}${ok ? ` data-wkk="${kind}" data-wkp="${pid}" data-wkd="${d}" data-wks="${sh}"${extra || ''}` : ''}>${content}</td>`;
+        return `<td class="${wkCls(c)}${ok ? ' wk-cell' : ''}${ch ? ' wk-chg' : dbl ? ' wk-dbl' : mc ? ' wk-multi' : ''}"${ch || dbl || mc ? ` title="${esc(ch || dbl || mc)}"` : ''}${ok ? ` data-wkk="${kind}" data-wkp="${esc(pid)}" data-wkd="${d}" data-wks="${sh}"${extra || ''}` : ''}>${content}</td>`;
     };
     // Editable rate cell (admin only): sets the rate for this week
     // When a customer had more than one rate during the week, Payment is every day at its own rate, so it is not "Total × the Rate shown".
@@ -3581,7 +3595,7 @@ function wkRender() {
         return 'Different rates this week: ' + [...m.entries()].sort((a, b) => a[0] - b[0]).map(([r, x]) => `Rs ${r} → ${Math.round(x.q * 100) / 100}${ts ? ' TS' : ' L'} (${[...x.days].sort().map(dn).join(', ')})`).join(' · ') + '. Payment adds each day at its own rate.';
     };
     const amtTd = (v, mx, span) => `<td class="wk-amt adm-only${mx ? ' wk-mix' : ''}"${span || ''}${mx ? ` data-mix="${esc(mx)}" title="${esc(mx)}"` : ''}>${Math.round(v)}${mx ? '<sup>⚠</sup>' : ''}</td>`;
-    const rateTd = (kind, pid, val, extra) => `<td class="${extra || 'wk-rate'} adm-only wk-cell" data-wkk="${kind}" data-wkp="${pid}" data-cur="${val || ''}">${val || ''}</td>`;
+    const rateTd = (kind, pid, val, extra) => `<td class="${extra || 'wk-rate'} adm-only wk-cell" data-wkk="${kind}" data-wkp="${esc(pid)}" data-cur="${val || ''}">${val || ''}</td>`;
     const hasAf = (s, a) => s.shift === 'afternoon' || s.shift === 'all' || a.some(v => v > 0);
     // Afternoon row: milk goes in the Evening columns only; Morning columns are blocked
     const blk = c => `<td class="${wkCls(c)} wk-blk"></td>`;

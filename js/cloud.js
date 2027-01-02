@@ -1,5 +1,5 @@
 /* ---------- Internet clock: the app trusts the online time, not the phone's clock ---------- */
-const APP_VERSION = 'v80', APP_DATE = '1 Jan 2027';
+const APP_VERSION = 'v81', APP_DATE = '2 Jan 2027';
 const CLK = (() => {
     const D = Date, KEY = 'cheemaClock';
     let st = {}; try { st = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { }
@@ -448,15 +448,22 @@ cloud.pull = async function () {
             else throw r;
         }
         let changed = false;
-        db.employees = profiles.map(p => ({
+        db.employees = profiles.filter(p => /^[A-Za-z0-9_.-]{1,40}$/.test(String(p.username || '')) && /^[A-Za-z0-9-]{1,64}$/.test(String(p.id))).map(p => ({
             id: p.id, empId: p.emp_code, name: p.name, phone: p.phone || '', username: p.username, shift: p.shift, counter: !!p.counter, editPast: !!p.edit_past,
             customers: ec.filter(x => x.employee_id === p.id).map(x => x.seller_id), joined: p.joined || '', status: p.status, createdAt: p.created_at, updatedAt: p.updated_at
         }));
         const mine = profiles.find(x => x.id === me);
+        // A switched-off (or removed) employee is signed out on the next check (see sessionCheck in script.js)
+        if (!admin && (counter ? (mine && mine.status !== 'active') : (!mine || mine.status !== 'active'))) cloud.revoked = true;
         if (!admin && cloud.auth.profile && mine) { cloud.auth.profile = mine; jset(AUTH_KEY, cloud.auth); }
 
         const accMap = new Map(accRows.map(a => [a.seller_id, a]));
-        const mergeList = (c, rows, toApp) => {
+        // Security: ids and references coming from the online database are untrusted. A record whose id/reference
+        // contains quotes, brackets or spaces is ignored, so it can never end up inside an HTML attribute or onclick.
+        const SAFE = /^[A-Za-z0-9_.:@-]{1,80}$/, REFS = ['id', 'personId', 'by', 'emp', 'settleKey', 'batch'];
+        const okRec = rec => REFS.every(k => rec[k] === undefined || rec[k] === null || rec[k] === '' || (typeof rec[k] === 'string' && SAFE.test(rec[k])));
+        const mergeList = (c, allRows, toApp) => {
+            const rows = allRows.filter(r => { try { return SAFE.test(String(r[pkOf(c)])) && okRec(toApp(r)); } catch (e) { return false; } });
             const synced = cloud.sync.synced[c], pend = new Set(opsOf(c).map(o => o.id)), server = new Map(rows.map(r => [r[pkOf(c)], r]));
             const list = getList(c).slice(), pk = pkOf(c);
             server.forEach((r, id) => {

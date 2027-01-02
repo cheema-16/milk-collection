@@ -718,7 +718,7 @@ async function clearAll() {
     const r = await cloud.checkPassword(pw);
     if (r.error === 'network') return toast('Internet is needed to confirm the password');
     if (r.error) return toast('Wrong password. Nothing was deleted.');
-    db = { ...db, sellers: [], buyers: [], entries: [], rates: [], advances: [], settled: {}, deliveries: [] }; save(); render(); closeModal(); toast('All data deleted');
+    cloud.allowMass = true; db = { ...db, sellers: [], buyers: [], entries: [], rates: [], advances: [], settled: {}, deliveries: [] }; save(); cloud.allowMass = false; render(); closeModal(); toast('All data deleted');
 }
 
 /* ---------- Add New Seller form ---------- */

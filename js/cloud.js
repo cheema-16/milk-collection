@@ -1,5 +1,5 @@
 /* ---------- Internet clock: the app trusts the online time, not the phone's clock ---------- */
-const APP_VERSION = 'v83', APP_DATE = '2 Jan 2027';
+const APP_VERSION = 'v84', APP_DATE = '2 Jan 2027';
 const CLK = (() => {
     const D = Date, KEY = 'cheemaClock';
     let st = {}; try { st = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { }
@@ -341,6 +341,10 @@ cloud.queueDiff = function () {
             setOp({ op: 'upsert', coll: c, id: rec.id, h, m });
             queued = true;
         });
+        // Safety: if most of the online records are suddenly missing on this device, that is a damaged local copy,
+        // not a real delete. Do not delete online; the next download brings them back. (Delete-all sets cloud.allowMass.)
+        const missing = Object.keys(synced).filter(id => !seen.has(id));
+        if (!cloud.allowMass && missing.length > 5 && missing.length >= Object.keys(synced).length * 0.5) { cloud.guarded = (cloud.guarded || 0) + missing.length; return; }
         Object.keys(synced).forEach(id => {
             if (seen.has(id)) return;
             setOp({ op: 'delete', coll: c, id });

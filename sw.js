@@ -1,6 +1,6 @@
 // Offline cache: the app files are stored on the phone so it opens without internet.
 // Bump CACHE when you change any file, so phones pick up the new version.
-const CACHE = 'cheema-milk-v84';
+const CACHE = 'cheema-milk-v85';
 const FILES = ['./', './index.html', './css/style.css', './js/script.js', './js/cloud.js', './js/chiller-data.js', './images/chiller-pakcool.jpg', './manifest.json', './images/icon-192.png', './images/icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' }))))); self.skipWaiting(); });
 self.addEventListener('activate', e => {

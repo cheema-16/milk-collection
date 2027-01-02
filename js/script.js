@@ -18,10 +18,6 @@ if (document.readyState !== 'loading') renderOtherApps();
 /* ---------- Helpers ---------- */
 const $ = s => document.querySelector(s);
 const KEY = 'cheemaMilkDB';
-let db = load();
-let view = { mode: 'today', offset: 0 };
-let session = null;
-
 // Security: ids/references are placed inside HTML attributes and onclick handlers. Drop any record whose id
 // or reference has odd characters (quotes, brackets, spaces). Used for saved data and for restored backups.
 const SAFE_ID = /^[^<>"'`&\\\x00-\x1f]{1,120}$/;
@@ -32,8 +28,12 @@ function cleanDb(d) {
     if (d.settled && typeof d.settled === 'object') Object.keys(d.settled).forEach(k => { if (!SAFE_ID.test(k)) delete d.settled[k]; });
     return d;
 }
+let db = load();
+let view = { mode: 'today', offset: 0 };
+let session = null;
+
 function load() {
-    try { const d = JSON.parse(localStorage.getItem(KEY)); if (d && d.entries) return cleanDb(d); } catch (e) { }
+    try { const d = JSON.parse(localStorage.getItem(KEY)); if (d && d.entries) { try { return cleanDb(d); } catch (e) { return d; } } } catch (e) { }
     return { sellers: [], buyers: [], entries: [], settings: { tsRate: 13 }, dark: false };
 }
 function save() { localStorage.setItem(KEY, JSON.stringify(db)); if (typeof cloud !== "undefined" && cloud.queueDiff) cloud.queueDiff(); }

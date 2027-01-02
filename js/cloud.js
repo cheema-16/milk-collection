@@ -1,5 +1,5 @@
 /* ---------- Internet clock: the app trusts the online time, not the phone's clock ---------- */
-const APP_VERSION = 'v82', APP_DATE = '2 Jan 2027';
+const APP_VERSION = 'v83', APP_DATE = '2 Jan 2027';
 const CLK = (() => {
     const D = Date, KEY = 'cheemaClock';
     let st = {}; try { st = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { }
@@ -424,6 +424,8 @@ async function fetchAll(path) {
 const ISO_GT = v => `&updated_at=gt.${encodeURIComponent(v)}`;
 
 cloud.pull = async function () {
+    // One-time: download all entries again (repairs a phone/browser that lost its local copy)
+    try { if (localStorage.getItem('cheemaFullPull') !== 'v83') { cloud.sync.pulled.entries = null; cloud.sync.pulled.prices = null; localStorage.setItem('cheemaFullPull', 'v83'); } } catch (e) { }
     if (cloud.pulling || !cloud.auth || !navigator.onLine) return;
     cloud.pulling = true;
     try {
@@ -461,9 +463,11 @@ cloud.pull = async function () {
         const accMap = new Map(accRows.map(a => [a.seller_id, a]));
         // Security: ids and references coming from the online database are untrusted. A record whose id/reference
         // contains quotes, brackets or spaces is ignored, so it can never end up inside an HTML attribute or onclick.
-        const okRec = rec => REFS.every(k => rec[k] === undefined || rec[k] === null || rec[k] === '' || (typeof rec[k] === 'string' && SAFE.test(rec[k])));
+        const okRec = rec => REFS.every(k => typeof rec[k] !== 'string' || rec[k] === '' || SAFE.test(rec[k]));
+        cloud.info = { skipped: 0 };
         const mergeList = (c, allRows, toApp) => {
-            const rows = allRows.filter(r => { try { return SAFE.test(String(r[pkOf(c)])) && okRec(toApp(r)); } catch (e) { return false; } });
+            const rows = allRows.filter(r => { try { return SAFE.test(String(r[pkOf(c)])) && okRec(toApp(r)); } catch (e) { cloud.info.skipped++; return false; } });
+            cloud.info[c] = rows.length; cloud.info.skipped += allRows.length - rows.length;
             const synced = cloud.sync.synced[c], pend = new Set(opsOf(c).map(o => o.id)), server = new Map(rows.map(r => [r[pkOf(c)], r]));
             const list = getList(c).slice(), pk = pkOf(c);
             server.forEach((r, id) => {
@@ -508,6 +512,7 @@ cloud.pull = async function () {
             const old = byId.get(p.entry_id); if (!old) return;
             apply(p.entry_id, Object.assign({}, old, { rate: +p.rate, amount: +p.amount }));
         });
+        cloud.info.entries = entryRows.length;
         if (entryRows.length) cloud.sync.pulled.entries = entryRows[entryRows.length - 1].updated_at;
         if (priceRows.length) cloud.sync.pulled.prices = priceRows[priceRows.length - 1].updated_at;
 
@@ -699,7 +704,7 @@ function syncModal() {
             <button class="btn red" onclick="cloud.discardFailed()">Discard these entries</button></div>` : ''}
         ${cloud.error ? `<p class="note">Last error: ${esc(cloud.error)}</p>` : ''}
         <button class="sy-btn" onclick="cloud.syncNow()">🔄 Sync Now</button>
-        <p class="sy-foot">${f ? 'Last sync activity: some uploads failed.' : n ? 'Last sync activity: waiting to upload.' : 'Last sync activity: upload completed successfully.'}<br>Route: ${esc(CLOUD.url.replace('https://', ''))} · App version: ${APP_VERSION} (${APP_DATE.replace(/ 20\d\d$/, "")})</p>`);
+        <p class="sy-foot">${f ? 'Last sync activity: some uploads failed.' : n ? 'Last sync activity: waiting to upload.' : 'Last sync activity: upload completed successfully.'}<br>Downloaded: ${cloud.info ? `${cloud.info.sellers || 0} customers, ${cloud.info.entries || 0} entries, skipped ${cloud.info.skipped || 0}` : 'nothing yet'}<br>Route: ${esc(CLOUD.url.replace('https://', ''))} · App version: ${APP_VERSION} (${APP_DATE.replace(/ 20\d\d$/, "")})</p>`);
 }
 cloud.syncNow = async function () { await cloud.flush(); await cloud.pull(); if (!$('#modal').hidden) syncModal(); toast(cloud.status().text); };
 // Remove entries that the server will never accept (e.g. their customer was deleted)
